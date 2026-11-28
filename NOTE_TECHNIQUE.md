@@ -73,6 +73,9 @@ température du LLM 0,1.
   (style académique, ex. tableau 2 d'*Attention*), des lignes sont fusionnées et des valeurs
   décalées, les exposants sont perdus (`10^20` → `1020`). Sur les tableaux de dépannage du manuel
   (encadrés), l'extraction est correcte : une ligne = un symptôme.
+- **Espaces perdus dans le texte des tableaux** : selon la version de PyMuPDF, le Markdown d'un
+  tableau peut coller les mots (« Machinedoesnot startoracircuit »). Le même contenu reste présent,
+  correctement espacé, dans le chunk de texte de la page, ce qui limite l'impact sur la recherche.
 - **Schémas vectoriels** : seules les images bitmap sont extraites ; un schéma dessiné en traits
   ne l'est pas (solution possible : capture de la zone avec `get_pixmap`).
 - **Légendes** : rattachées par position (même colonne, sous l'image) ; une figure composée de
@@ -90,24 +93,66 @@ température du LLM 0,1.
 
 ## 6. Exemples de questions / réponses
 
-La colonne « attendu » est lue directement dans le manuel (vérité terrain).
-La colonne « observé » est à remplir avec les réponses obtenues dans `notebooks/04_rag.ipynb`,
-`notebooks/05_agent.ipynb` ou l'interface Streamlit.
+Résultats observés le 28/11/2026 (notebooks `04_rag.ipynb` et `05_agent.ipynb`, Qwen2.5 7B, bge-m3,
+exécution locale sur processeur). La colonne « attendu » est lue directement dans le manuel.
+✅ correct · ⚠️ partiellement correct · ❌ incorrect.
 
-| # | Question | Attendu (manuel) | Outil attendu (agent) | Observé |
-|---|---|---|---|---|
-| 1 | Quelle huile pour la poupée et à quelle fréquence la changer ? | Mobil DTE Light ou ISO 32, 7,5 L, vérification quotidienne, vidange annuelle (p. 58) | texte | |
-| 2 | Le moteur surchauffe, que vérifier ? | moteur surchargé → réduire la charge ; variateur défaillant → contacter le fabricant (p. 76) | tableaux | |
-| 3 | La machine ne démarre pas et le disjoncteur saute : causes possibles ? | câblage hors phase, arrêt d'urgence enclenché, interrupteur, alimentation coupée, fusible… (p. 76) | tableaux | |
-| 4 | Où se trouve le voyant d'huile de la boîte de vitesses ? | Figure 112, p. 60 | images | |
-| 5 | Où se trouve le bouchon de remplissage du tablier (apron) ? | Figure 115, p. 60 | images | |
-| 6 | Opérations de maintenance quotidiennes avant utilisation ? | huile boîte et tablier, liquide de coupe, lubrifier glissières, graisseurs, vis-mère… (p. 56) | texte | |
-| 7 | Quel est le prix de ce tour ? | absent du manuel → doit répondre « je ne trouve pas » | — | |
-| 8 | Combien de têtes d'attention utilise le Transformer de base ? | h = 8 (*Attention*, p. 5 et tableau 3 p. 9) | texte / tableaux | |
+| # | Question | Mode | Attendu (manuel) | Observé | |
+|---|---|---|---|---|---|
+| 1a | Quelle huile pour la poupée et à quelle fréquence la changer ? | RAG | Mobil DTE Light ou ISO 32, 7,5 L ; vidange annuelle (p. 58) | « Changement une fois par an » ✅ mais « Mobil Vactra 2 ou ISO 68 » ❌ (huile d'un autre organe), cite p. 60. Le bon passage (p. 58) était pourtant 3ᵉ dans le contexte. | ⚠️ |
+| 1b | Même question, en deux temps : « Quelle huile pour la poupée ? » puis « Et à quelle fréquence la changer ? » | Agent + mémoire | idem | Outil `rechercher_texte("headstock oil")` → « Mobil DTE Light ou ISO 32 (p. 58) ». Puis, grâce à la mémoire, `rechercher_texte("headstock oil change frequency")` → « annuelle (p. 58) ». | ✅ |
+| 2 | Le moteur surchauffe, que vérifier ? | Agent | « Motor overheats » : moteur surchargé → réduire la charge ; variateur défaillant → contacter le fabricant (p. 76) | Bon outil choisi (`rechercher_tableaux("motor overheats")`) et bonne page (p. 76), mais l'agent recopie les causes du symptôme « la machine ne démarre pas » (autre ligne du même tableau). | ❌ |
+| 3 | La machine ne démarre pas et le disjoncteur saute : causes possibles ? | RAG | 15 causes du tableau (câblage hors phase, arrêt d'urgence, interrupteur, fusible…) (p. 76) | Les 15 causes restituées dans l'ordre, source p. 76. | ✅ |
+| 4 | Où se trouve le voyant d'huile de la boîte de vitesses ? | RAG | Figure 112 « Gearbox sight glass location », p. 60 | « Je ne trouve pas cette information. » Le passage p. 60 était pourtant dans le contexte [1] : le modèle est resté trop prudent. | ❌ |
+| 4b | Où est le voyant d'huile de la boîte de vitesses, brièvement (interface Streamlit) | Agent | Figure 112, p. 60 | Outil `rechercher_images("oil indicator gearbox")` → cite la Figure 109, p. 58 (voyant de la *poupée*). Les descriptions des figures ne permettent pas de distinguer poupée et boîte. Voir captures dans le README. | ❌ |
+| 5 | Où se trouve le bouchon de remplissage d'huile du tablier (apron) ? | Agent | Figure 115, p. 60 | Outil `rechercher_images("apron oil fill")` → Figure 115, p. 60, image affichée. | ✅ |
+| 6 | Opérations de maintenance quotidiennes avant d'utiliser le tour ? | Agent | Liste « Daily, Before Operations » : huile boîte et tablier, liquide de coupe, lubrifier les glissières, graisseurs, vis-mère… (p. 56) | Bonne page (p. 56) mais liste des opérations « pendant » et « après » utilisation (niveau d'huile, ventilateur, température < 170 °F, nettoyage, arrêt d'urgence). | ⚠️ |
+| 7 | Quel est le prix de ce tour et où l'acheter ? | RAG | absent du manuel | « Je ne trouve pas cette information dans la documentation. » Pas d'invention. | ✅ |
+| 8 | Combien de têtes d'attention utilise le Transformer de base ? | — | h = 8 (*Attention*, p. 5 et tableau 3 p. 9) | non testé | — |
+
+**Bilan : 4 ✅, 2 ⚠️, 3 ❌ sur 9 essais.** Chaque réponse cite des pages réelles du manuel, et
+l'assistant n'a rien inventé sur la question hors sujet. Les erreurs ne viennent pas de la recherche
+(le bon passage est retrouvé dans tous les cas) mais de la **lecture du contexte par le LLM 7B** :
+mélange entre organes (huiles), mauvaise ligne d'un tableau, excès de prudence.
+
+### Observations complémentaires
+
+- **Sans RAG**, la même question 1 posée à Qwen seul produit une réponse totalement inventée
+  (« South Bend est une marque d'équipements de hockey sur glace… », vidange « tous les 2-3 ans »).
+  Avec RAG, la fréquence et la page sont justes : c'est la démonstration directe de l'intérêt du RAG.
+- **Recherche** (question 1) : les 5 passages retrouvés viennent tous des pages Maintenance
+  (p. 57, 59, 58, 62, 60), scores cosinus de 0,56 à 0,61, pour une question en français sur un manuel en anglais.
+- **Agent vs RAG** : l'agent reformule ses requêtes en anglais (« headstock oil », « apron oil fill ») et
+  choisit l'outil adapté dans tous les essais (tableaux pour une panne, images pour un emplacement,
+  texte pour une procédure). Sur la question 1, il obtient la bonne huile là où le RAG simple se trompe.
+- **Mémoire** : le fil de conversation contient 10 messages après deux questions (questions,
+  appels d'outils, résultats, réponses). La question de suivi « Et à quelle fréquence… » est
+  correctement rattachée à l'huile de la poupée.
+- **Modèle de vision (Qwen2.5-VL 3B)** : descriptions utiles mais parfois fausses. La Figure 108
+  (réservoir d'huile de la poupée) est décrite comme « probablement une imprimante 3D » ; le texte
+  lisible (« 220 VOLTS ») et la fonction (réservoir d'huile) sont en revanche bien identifiés.
+- **CLIP** : sur la Figure 108, « réservoir d'huile d'une machine » et « moteur électrique et
+  ventilateur » obtiennent 0,24, « un chat sur un canapé » 0,13. CLIP écarte bien le hors-sujet,
+  mais distingue mal deux descriptions techniques proches. La recherche CLIP « niveau d'huile de la
+  boîte de vitesses » renvoie la Figure 109 (voyant d'huile de la *poupée*) au lieu de la Figure 112.
+
+### Corrections apportées après ces tests
+
+- Consignes renforcées (RAG et agent) : ne pas mélanger les organes, n'utiliser que la ligne du
+  tableau correspondant au symptôme.
+- Agent : si le modèle répond sans avoir appelé d'outil, il est automatiquement relancé pour chercher d'abord.
+  Avec cette relance, la question de suivi (1b) fonctionne.
+- Les erreurs 1a, 2, 4, 4b et 6 persistent avec Qwen2.5 7B : ce sont des limites du modèle de génération
+  (voir section 5 et pistes en section 7).
 
 ## 7. Pistes d'amélioration (étapes suivantes du projet)
 
+- Découper les tableaux de dépannage **une ligne = un symptôme** (un nœud par ligne) pour que le
+  LLM ne reçoive que la ligne pertinente (corrige l'erreur 2).
 - Relire les captures de tableaux avec le modèle de vision pour corriger l'extraction.
+- Un LLM plus grand (Qwen2.5 14B ou plus) pour une meilleure lecture du contexte (erreurs 1a, 4, 6).
+- Un modèle de vision plus grand (Qwen2.5-VL 7B) et une consigne qui demande d'identifier l'organe
+  (poupée, boîte, tablier…) à partir de la légende, pour des descriptions plus discriminantes (erreur 4b).
 - Fusion des résultats texte + CLIP et **reranking** (étape 2 du projet : reranker adapté, nDCG@5, MRR@10).
 - Sorties structurées (Pydantic) avec citations et niveau d'incertitude.
 - Orchestration LangGraph, outils MCP (historique, tickets avec validation humaine), API FastAPI,

@@ -17,6 +17,32 @@ Indexation :  PDF → LlamaIndex/PyMuPDF ─┬─ Texte ───────�
 Question :    Streamlit → Agent LangChain (Qwen2.5) → outils texte / tableaux / images → réponse sourcée
 ```
 
+## Démonstration
+
+Interface Streamlit (`streamlit run app.py`), manuel South Bend indexé, mode **Agent LangChain**.
+Question : *« Où est le voyant d'huile de la boîte de vitesses, brièvement »*.
+
+**1. La question est envoyée à l'agent** (à gauche : documents indexés et réglages)
+
+![Recherche en cours](docs/captures/01_recherche_en_cours.jpg)
+
+**2. Réponse avec les figures retrouvées dans le manuel**
+
+![Réponse avec images](docs/captures/02_reponse_avec_images.jpg)
+
+**3. Étapes de l'agent et sources**
+L'agent a choisi seul l'outil `rechercher_images` et reformulé la requête en anglais
+(`"oil indicator gearbox"`). Les sources mêlent la recherche par **descriptions** (Qwen2.5-VL + bge-m3)
+et la recherche **CLIP**, avec fichier, page et score.
+
+![Étapes et sources](docs/captures/03_etapes_et_sources.jpg)
+
+> **Limite observée sur cet exemple :** la réponse cite la Figure 109 (voyant d'huile de la
+> *poupée*, p. 58) au lieu de la Figure 112 (voyant de la *boîte de vitesses*, p. 60).
+> Les descriptions générées par le petit modèle de vision ne distinguent pas ces organes
+> (« probablement une imprimante 3D »), et CLIP non plus. Analyse et autres exemples :
+> [NOTE_TECHNIQUE.md](NOTE_TECHNIQUE.md#6-exemples-de-questions--réponses).
+
 ## Pile technique
 
 | Rôle | Outil |
@@ -92,6 +118,7 @@ maintidoc/
 ├── check_env.py        vérification de l'environnement
 ├── notebooks/          démonstration étape par étape
 ├── data/               PDF (et fichiers générés, non versionnés)
+├── docs/captures/      captures d'écran de la démonstration
 ├── docker-compose.yml  base PostgreSQL + pgvector
 ├── NOTE_TECHNIQUE.md   choix, limites, exemples
 └── requirements.txt
