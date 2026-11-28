@@ -46,7 +46,7 @@ def decrire_image(chemin_image, legende=""):
     return reponse["message"]["content"].strip()
 
 
-def decrire_images(images, nom_pdf, afficher=print):
+def decrire_images(images, nom_pdf, afficher=print, decrire=True):
     """Décrit toutes les images, avec un cache JSON : une image déjà décrite n'est pas
     redécrite (le modèle de vision est lent, ~20-60 s par image sur processeur)."""
     fichier_cache = DOSSIER_DATA / "cache" / f"descriptions_{Path(nom_pdf).stem}.json"
@@ -55,6 +55,9 @@ def decrire_images(images, nom_pdf, afficher=print):
 
     for numero, image in enumerate(images, start=1):
         cle = Path(image.image_path).name
+        if cle not in cache and not decrire:
+            image.metadata["description"] = ""      # mode rapide : légende seule
+            continue
         if cle not in cache:
             afficher(f"[{numero}/{len(images)}] description de {cle} ...")
             cache[cle] = decrire_image(image.image_path, image.metadata.get("legende", ""))
@@ -133,11 +136,12 @@ def rechercher_images_clip(question, k=3):
 
 # ---------------------------------------------------------------- Pipeline
 
-def indexer_images(chemin_pdf, pages=None, afficher=print):
-    """Extraction des images + descriptions + indexation (texte et CLIP)."""
+def indexer_images(chemin_pdf, pages=None, afficher=print, decrire=True):
+    """Extraction des images + descriptions + indexation (texte et CLIP).
+    decrire=False : mode rapide, sans modèle de vision (légendes seules)."""
     nom = Path(chemin_pdf).name
     images = extraire_images(chemin_pdf, DOSSIER_DATA / "images" / Path(chemin_pdf).stem, pages)
-    decrire_images(images, nom, afficher)
+    decrire_images(images, nom, afficher, decrire)
 
     supprimer_fichier(nom, types=["image"])          # descriptions (table texte)
     indexer_noeuds(noeuds_descriptions(images))
