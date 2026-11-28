@@ -1,0 +1,19 @@
+# Base PostgreSQL + pgvector pour MaintiDoc.
+# Lancement : docker compose up -d
+# Les données sont conservées dans le volume "pgdata" (elles survivent à un redémarrage).
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: maintidoc-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres     # local uniquement : en production, via un fichier .env
+      POSTGRES_DB: maintidoc
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+volumes:
+  pgdata:

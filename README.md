@@ -1,8 +1,34 @@
 # MaintiDoc — Partie I : RAG multimodal agentique
 
-Assistant de question-réponse sur des documents PDF contenant du texte, des images et des tableaux.
-Le système indexe le contenu de façon multimodale et répond avec un LLM open source local,
-en citant les pages du document.
+Assistant de question-réponse sur des documents PDF techniques (texte, images, tableaux).
+Le contenu est indexé de façon multimodale dans PGVector ; un agent LangChain s'appuyant sur un
+LLM open source local (Qwen via Ollama) répond en **citant le fichier et la page**.
+
+➡️ Détails des choix, limites et exemples : [NOTE_TECHNIQUE.md](NOTE_TECHNIQUE.md)
+
+## Architecture
+
+```
+Indexation :  PDF → LlamaIndex/PyMuPDF ─┬─ Texte ──────────────► bge-m3 ─┐
+                                        ├─ Tableaux ───────────► bge-m3 ─┼─► PGVector (data_maintidoc)
+                                        └─ Images ─┬─ Qwen2.5-VL ► bge-m3 ┘
+                                                   └─ CLIP ───────────────► PGVector (data_maintidoc_clip)
+
+Question :    Streamlit → Agent LangChain (Qwen2.5) → outils texte / tableaux / images → réponse sourcée
+```
+
+## Pile technique
+
+| Rôle | Outil |
+|---|---|
+| Extraction PDF | LlamaIndex (`PyMuPDFReader`) + PyMuPDF |
+| Embeddings texte | `bge-m3` (open source, multilingue) via Ollama |
+| Description d'images | `qwen2.5vl:3b` via Ollama |
+| Embeddings image | CLIP ViT-B/32 (+ encodeur texte multilingue), sentence-transformers |
+| Base vectorielle | PostgreSQL + pgvector (HNSW, cosinus) |
+| LLM | `qwen2.5:7b` via Ollama |
+| Agent | LangChain (`create_agent`, mémoire de conversation) |
+| Interface | Streamlit |
 
 ## Documents
 
@@ -13,55 +39,71 @@ en citant les pages du document.
   et l'enregistrer sous `data/southbend_lathe_manual.pdf`.
 - **Secondaire :** `data/attention_is_all_you_need.pdf` (article recommandé par l'énoncé).
 
-## Organisation
-
-- Modules Python (`config.py`, `extraction.py`, …) : le code réutilisable.
-- `notebooks/` : un notebook par étape, qui appelle les modules et montre les résultats.
-
-## Architecture
-
-```
-Indexation :  PDF → LlamaIndex/PyMuPDF ─┬─ Texte ────────────► embeddings bge-m3 ─┐
-                                        ├─ Tableaux ─────────► embeddings bge-m3 ─┼─► PGVector
-                                        └─ Images ─┬─ CLIP ──► embeddings image ──┤
-                                                   └─ Qwen-VL ► descriptions ─────┘
-
-Question :    Streamlit → Agent LangChain → outils de recherche (PGVector) → Qwen (Ollama) → réponse sourcée
-```
-
-## Pile technique
-
-| Rôle | Outil |
-|---|---|
-| Extraction PDF | LlamaIndex (`PyMuPDFReader`) + PyMuPDF |
-| Embeddings texte | `bge-m3` (open source, multilingue) via Ollama |
-| Embeddings image | CLIP (`clip-ViT-B-32`, sentence-transformers) |
-| Description d'images | `qwen2.5vl:3b` via Ollama |
-| Base vectorielle | PostgreSQL + pgvector |
-| LLM | `qwen2.5:7b` via Ollama |
-| Agent | LangChain |
-| Interface | Streamlit |
-
-## Installation
+## Installation (Windows / PowerShell)
 
 Prérequis : Python 3.11, Docker Desktop, Ollama.
 
 ```powershell
-docker run -d --name maintidoc-db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=maintidoc -p 5432:5432 pgvector/pgvector:pg16
+docker compose up -d                 # PostgreSQL + pgvector
 ollama pull qwen2.5:7b
 ollama pull bge-m3
 ollama pull qwen2.5vl:3b
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+python check_env.py                  # vérifie la base et Ollama
+```
+
+## Utilisation
+
+**Notebooks** (dans l'ordre, chacun montre une étape avec ses résultats) :
+
+| Notebook | Étape | Module |
+|---|---|---|
+| `01_extraction.ipynb` | texte, images, tableaux | `extraction.py` |
+| `02_indexation.ipynb` | chunks, embeddings, PGVector | `indexation.py` |
+| `03_images.ipynb` | descriptions + CLIP | `images.py` |
+| `04_rag.ipynb` | RAG avec citations | `rag.py` |
+| `05_agent.ipynb` | agent LangChain | `agent.py` |
+
+**En ligne de commande :**
+```powershell
+python indexation.py     # indexe le texte et les tableaux
+python images.py         # indexe les images (descriptions + CLIP)
+python agent.py          # question de test à l'agent
+```
+
+**Interface :**
+```powershell
+streamlit run app.py
+```
+
+## Structure
+
+```
+maintidoc/
+├── config.py           paramètres
+├── extraction.py       PDF → texte / images / tableaux
+├── indexation.py       chunks → embeddings → PGVector
+├── images.py           descriptions (vision) + CLIP
+├── rag.py              pipeline RAG
+├── agent.py            agent LangChain
+├── app.py              interface Streamlit
+├── check_env.py        vérification de l'environnement
+├── notebooks/          démonstration étape par étape
+├── data/               PDF (et fichiers générés, non versionnés)
+├── docker-compose.yml  base PostgreSQL + pgvector
+├── NOTE_TECHNIQUE.md   choix, limites, exemples
+└── requirements.txt
 ```
 
 ## Avancement
 
-- [x] Étape 0 — Environnement (`check_env.py`)
-- [x] Extraction du texte, des images et des tableaux (`extraction.py`, `notebooks/01_extraction.ipynb`)
-- [x] Indexation dans PGVector (`indexation.py`, `notebooks/02_indexation.ipynb`)
-- [ ] Images : CLIP + descriptions
-- [ ] Pipeline RAG avec Qwen
-- [ ] Agent LangChain
-- [ ] Interface Streamlit
+- [x] Environnement (`check_env.py`, `docker-compose.yml`)
+- [x] Extraction du texte, des images et des tableaux
+- [x] Indexation dans PGVector
+- [x] Images : descriptions Qwen2.5-VL + CLIP
+- [x] Pipeline RAG avec Qwen
+- [x] Agent LangChain
+- [x] Interface Streamlit
+- [x] Note technique
