@@ -4,7 +4,19 @@ Assistant de question-réponse sur des documents PDF contenant du texte, des ima
 Le système indexe le contenu de façon multimodale et répond avec un LLM open source local,
 en citant les pages du document.
 
-Document de démonstration : `data/attention_is_all_you_need.pdf`.
+## Documents
+
+- **Principal :** manuel du tour *South Bend 14" & 16" EVS Toolroom Lathe*
+  (pages Maintenance 56-66 et Dépannage 76-78).
+  Il n'est pas versionné (droits du constructeur) : le télécharger depuis
+  https://web.mae.ufl.edu/designlab/TA/Manuals/SouthBend%20Lathe%20Manual.pdf
+  et l'enregistrer sous `data/southbend_lathe_manual.pdf`.
+- **Secondaire :** `data/attention_is_all_you_need.pdf` (article recommandé par l'énoncé).
+
+## Organisation
+
+- Modules Python (`config.py`, `extraction.py`, …) : le code réutilisable.
+- `notebooks/` : un notebook par étape, qui appelle les modules et montre les résultats.
 
 ## Architecture
 
@@ -47,7 +59,7 @@ pip install -r requirements.txt
 ## Avancement
 
 - [x] Étape 0 — Environnement (`check_env.py`)
-- [x] Extraction du texte, des images et des tableaux (`etape1_*.py`)
+- [x] Extraction du texte, des images et des tableaux (`extraction.py`, `notebooks/01_extraction.ipynb`)
 - [ ] Indexation dans PGVector
 - [ ] Images : CLIP + descriptions
 - [ ] Pipeline RAG avec Qwen

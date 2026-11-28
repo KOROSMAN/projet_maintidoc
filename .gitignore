@@ -17,3 +17,9 @@ data/cache/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Manuel constructeur (droits d'auteur) : à télécharger, voir README
+data/southbend_lathe_manual.pdf
+
+# Jupyter
+.ipynb_checkpoints/

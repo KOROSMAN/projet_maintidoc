@@ -19,3 +19,7 @@ langchain-ollama
 
 # Interface
 streamlit
+
+# Notebooks
+jupyter
+ipykernel

@@ -1,0 +1,45 @@
+"""Paramètres du projet, réunis à un seul endroit.
+
+Chaque valeur peut être remplacée par une variable d'environnement
+(par exemple dans un fichier .env), sans toucher au code.
+"""
+import os
+from pathlib import Path
+
+# --- Dossiers ---
+# Chemins calculés à partir de l'emplacement de ce fichier : ils restent justes
+# que le code soit lancé depuis la racine du projet ou depuis notebooks/.
+RACINE = Path(__file__).resolve().parent
+DOSSIER_DATA = Path(os.getenv("DOSSIER_DATA", RACINE / "data"))
+# Document principal : manuel du tour South Bend EVS (144 pages).
+# On n'indexe que les pages utiles à un technicien : Maintenance (56-66)
+# et Dépannage (76-78). Numéros = pages du fichier PDF.
+PDF_PAR_DEFAUT = DOSSIER_DATA / "southbend_lathe_manual.pdf"
+PAGES_PAR_DEFAUT = list(range(56, 67)) + list(range(76, 79))
+PDF_ARTICLE = DOSSIER_DATA / "attention_is_all_you_need.pdf"   # 2e document de test
+
+# --- Base PostgreSQL + pgvector (conteneur Docker maintidoc-db) ---
+PG_HOTE = os.getenv("PG_HOTE", "localhost")
+PG_PORT = int(os.getenv("PG_PORT", "5432"))
+PG_UTILISATEUR = os.getenv("PG_UTILISATEUR", "postgres")
+PG_MOT_DE_PASSE = os.getenv("PG_MOT_DE_PASSE", "postgres")
+PG_BASE = os.getenv("PG_BASE", "maintidoc")
+
+# --- Modèles servis par Ollama ---
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+MODELE_LLM = os.getenv("MODELE_LLM", "qwen2.5:7b")          # génère les réponses
+MODELE_EMBEDDING = os.getenv("MODELE_EMBEDDING", "bge-m3")  # vecteurs du texte
+DIMENSION_EMBEDDING = 1024                                   # taille des vecteurs bge-m3
+MODELE_VISION = os.getenv("MODELE_VISION", "qwen2.5vl:3b")   # décrit les images
+
+# --- CLIP (images et texte dans le même espace vectoriel) ---
+MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")
+DIMENSION_CLIP = 512
+
+# --- Tables PGVector (LlamaIndex ajoute le préfixe "data_") ---
+TABLE_TEXTE = "maintidoc"          # texte, tableaux et descriptions d'images
+TABLE_CLIP = "maintidoc_clip"      # vecteurs CLIP des images
+
+# --- Découpage du texte ---
+TAILLE_CHUNK = 512     # en tokens
+CHEVAUCHEMENT = 64     # tokens répétés entre deux chunks voisins
