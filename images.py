@@ -9,6 +9,7 @@
    Les vecteurs sont rangés dans une table séparée (data_maintidoc_clip).
 """
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
 
@@ -84,6 +85,11 @@ def noeuds_descriptions(images):
 
 
 # ---------------------------------------------------------------- 2. CLIP
+
+# Moins de messages techniques lors du chargement des modèles CLIP
+for _nom in ("httpx", "sentence_transformers", "huggingface_hub"):
+    logging.getLogger(_nom).setLevel(logging.WARNING)
+
 
 @lru_cache(maxsize=1)
 def modele_clip_image():

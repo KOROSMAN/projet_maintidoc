@@ -17,7 +17,10 @@ Règles :
    dans la documentation. » N'invente jamais de valeur, de référence ou de procédure.
 4. Réponds dans la langue de la question, de façon claire et concrète (étapes numérotées si c'est une procédure).
 5. Tu ne pilotes aucune machine et ne garantis aucun diagnostic : pour toute intervention,
-   rappelle de suivre les consignes de sécurité du manuel."""
+   rappelle de suivre les consignes de sécurité du manuel.
+6. Ne mélange pas les informations de composants différents : vérifie que chaque valeur
+   (type d'huile, quantité, fréquence) concerne bien l'élément demandé dans la question.
+7. Un tableau de dépannage contient plusieurs symptômes : n'utilise que la ligne qui correspond à la question."""
 
 _index = None
 
@@ -49,7 +52,8 @@ def formater_contexte(resultats):
     blocs = []
     for numero, r in enumerate(resultats, start=1):
         m = r.metadata
-        blocs.append(f"[{numero}] (source : {m['fichier']}, page {m['page']}, {m['type']})\n{r.text}")
+        texte = r.text.replace("<br>", " ")      # tableaux : retours à la ligne des cellules
+        blocs.append(f"[{numero}] (source : {m['fichier']}, page {m['page']}, {m['type']})\n{texte}")
     return "\n\n".join(blocs)
 
 

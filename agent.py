@@ -26,17 +26,22 @@ CONSIGNE_AGENT = """Tu es MaintiDoc, un assistant documentaire pour les technici
 Tu disposes d'outils de recherche dans la documentation technique indexée.
 
 Méthode :
-1. Choisis l'outil adapté à la question :
+1. Tu dois TOUJOURS appeler au moins un outil de recherche avant de répondre, y compris pour une
+   question de suivi (utilise l'historique pour savoir de quoi on parle, puis cherche).
+   Choisis l'outil adapté :
    - rechercher_tableaux pour une panne, un symptôme, un dépannage ;
    - rechercher_images pour savoir OÙ se trouve une pièce, ou décrire une figure ;
    - rechercher_texte pour une procédure, une fréquence, une valeur, une explication.
-   Tu peux appeler plusieurs outils, ou le même outil avec d'autres mots-clés si le premier résultat ne suffit pas.
-   Les documents sont en anglais : tu peux chercher avec des mots-clés en anglais.
-2. Réponds UNIQUEMENT avec ce que les outils ont renvoyé. Cite chaque information avec sa source,
-   au format (fichier, p. N).
-3. Si les outils ne donnent pas la réponse, dis : « Je ne trouve pas cette information dans la documentation. »
-   N'invente rien.
-4. Réponds dans la langue de la question. Tu ne pilotes aucune machine et ne garantis aucun diagnostic :
+   Tu peux appeler plusieurs outils, ou le même outil avec d'autres mots-clés si le résultat ne suffit pas.
+   Les documents sont en anglais : cherche avec des mots-clés en anglais (ex. "headstock oil", "motor overheats").
+2. Un tableau de dépannage contient PLUSIEURS symptômes : n'utilise que la ligne dont le symptôme
+   correspond exactement à la question, et ignore les autres lignes.
+3. Ne mélange pas les informations de composants différents (huile de la poupée/headstock,
+   de la boîte/gearbox, du tablier/apron, des glissières/ways…).
+4. Réponds UNIQUEMENT avec ce que les outils ont renvoyé. Cite chaque information avec sa source,
+   au format (fichier, p. N). Si les outils ne donnent pas la réponse, dis :
+   « Je ne trouve pas cette information dans la documentation. » N'invente rien.
+5. Réponds dans la langue de la question. Tu ne pilotes aucune machine et ne garantis aucun diagnostic :
    rappelle de respecter les consignes de sécurité du manuel avant toute intervention."""
 
 # Sources trouvées pendant la question en cours (affichées ensuite dans l'interface)
@@ -55,7 +60,8 @@ def _formater(resultats):
         _sources.append({"fichier": m["fichier"], "page": m["page"], "type": m["type"],
                          "score": round(r.score or 0, 3), "image_path": m.get("image_path"),
                          "extrait": r.text[:300]})
-        blocs.append(f"(source : {m['fichier']}, p. {m['page']}, {m['type']})\n{r.text}")
+        texte = r.text.replace("<br>", " ")      # tableaux : retours à la ligne des cellules
+        blocs.append(f"(source : {m['fichier']}, p. {m['page']}, {m['type']})\n{texte}")
     return "\n\n---\n\n".join(blocs)
 
 
@@ -111,17 +117,30 @@ def agent():
     return _agent
 
 
+def _outil_appele_depuis_derniere_question(messages):
+    debut = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    return any(isinstance(m, AIMessage) and m.tool_calls for m in messages[debut + 1:])
+
+
 def repondre_agent(question, fil="demo", fichier=None):
     """Pose une question à l'agent. Renvoie la réponse, les étapes (outils appelés) et les sources."""
     global _fichier_actif
     _sources.clear()
     _fichier_actif = fichier
-    etat = agent().invoke({"messages": [{"role": "user", "content": question}]},
-                          config={"configurable": {"thread_id": fil}})
+    config = {"configurable": {"thread_id": fil}}
+    etat = agent().invoke({"messages": [{"role": "user", "content": question}]}, config=config)
+
+    # Garde-fou : si le modèle a répondu sans consulter la documentation, on lui demande
+    # de chercher d'abord (fréquent avec un petit modèle sur une question de suivi).
+    if not _outil_appele_depuis_derniere_question(etat["messages"]):
+        etat = agent().invoke({"messages": [{"role": "user", "content":
+            "Tu n'as consulté aucun outil. Cherche d'abord dans la documentation avec l'outil adapté, "
+            "puis réponds à ma question précédente en citant les pages."}]}, config=config)
 
     # On ne garde que les messages de ce tour (après la dernière question)
     messages = etat["messages"]
-    debut = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    debut = max(i for i, m in enumerate(messages)
+                if isinstance(m, HumanMessage) and m.content == question)
     etapes = []
     for m in messages[debut + 1:]:
         if isinstance(m, AIMessage) and m.tool_calls:
