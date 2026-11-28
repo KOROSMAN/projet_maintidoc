@@ -60,7 +60,7 @@ pip install -r requirements.txt
 
 - [x] Étape 0 — Environnement (`check_env.py`)
 - [x] Extraction du texte, des images et des tableaux (`extraction.py`, `notebooks/01_extraction.ipynb`)
-- [ ] Indexation dans PGVector
+- [X] Indexation dans PGVector
 - [ ] Images : CLIP + descriptions
 - [ ] Pipeline RAG avec Qwen
 - [ ] Agent LangChain

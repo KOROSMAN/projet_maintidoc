@@ -37,7 +37,12 @@ def _bloc_proche(page, prefixe, rect, au_dessus):
             candidats.append((abs(y0 - rect.y1), texte))
     if not candidats:
         return ""
-    return " ".join(min(candidats)[1].split())
+    return _nettoyer(" ".join(min(candidats)[1].split()))
+
+
+def _nettoyer(texte):
+    """Retire les caractères nuls (\x00) présents dans certains PDF : PostgreSQL les refuse."""
+    return texte.replace("\x00", "")
 
 
 def _garder(numero_page, pages):
@@ -55,6 +60,7 @@ def extraire_texte(chemin_pdf, pages=None):
         if not _garder(numero_page, pages):
             continue
         doc.metadata = {"fichier": chemin_pdf.name, "page": numero_page, "type": "texte"}
+        doc.set_content(_nettoyer(doc.text))
         resultats.append(doc)
     return resultats
 
@@ -109,7 +115,7 @@ def extraire_tableaux(chemin_pdf, dossier_sortie, pages=None):
             chemin_image = dossier / f"page{numero_page}_tableau{index + 1}.png"
             capture.save(chemin_image)
             resultats.append(Document(
-                text=f"{titre}\n\n{tableau.to_markdown()}",
+                text=_nettoyer(f"{titre}\n\n{tableau.to_markdown()}"),
                 metadata={
                     "fichier": chemin_pdf.name,
                     "page": numero_page,
