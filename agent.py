@@ -1,0 +1,143 @@
+"""RAG agentique avec LangChain.
+
+Différence avec rag.py :
+  - rag.py : pipeline FIXE  -> on cherche toujours de la même façon, une fois, puis on répond.
+  - agent  : Qwen reçoit des OUTILS et DÉCIDE lui-même lequel appeler, avec quels mots,
+             et combien de fois, avant de répondre.
+
+Outils :
+  rechercher_texte     -> passages de texte du manuel (procédures, explications)
+  rechercher_tableaux  -> tableaux (dépannage : symptôme / cause / solution)
+  rechercher_images    -> figures (descriptions générées + recherche CLIP)
+
+Gestion du contexte : l'historique de la conversation est gardé en mémoire (checkpointer),
+par fil de discussion (thread_id) : on peut poser une question de suivi.
+"""
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_ollama import ChatOllama
+from langgraph.checkpoint.memory import InMemorySaver
+
+from config import MODELE_LLM, OLLAMA_URL
+from rag import rechercher
+
+CONSIGNE_AGENT = """Tu es MaintiDoc, un assistant documentaire pour les techniciens de maintenance.
+Tu disposes d'outils de recherche dans la documentation technique indexée.
+
+Méthode :
+1. Choisis l'outil adapté à la question :
+   - rechercher_tableaux pour une panne, un symptôme, un dépannage ;
+   - rechercher_images pour savoir OÙ se trouve une pièce, ou décrire une figure ;
+   - rechercher_texte pour une procédure, une fréquence, une valeur, une explication.
+   Tu peux appeler plusieurs outils, ou le même outil avec d'autres mots-clés si le premier résultat ne suffit pas.
+   Les documents sont en anglais : tu peux chercher avec des mots-clés en anglais.
+2. Réponds UNIQUEMENT avec ce que les outils ont renvoyé. Cite chaque information avec sa source,
+   au format (fichier, p. N).
+3. Si les outils ne donnent pas la réponse, dis : « Je ne trouve pas cette information dans la documentation. »
+   N'invente rien.
+4. Réponds dans la langue de la question. Tu ne pilotes aucune machine et ne garantis aucun diagnostic :
+   rappelle de respecter les consignes de sécurité du manuel avant toute intervention."""
+
+# Sources trouvées pendant la question en cours (affichées ensuite dans l'interface)
+_sources = []
+# Limite optionnelle à un seul fichier (ex. le PDF chargé dans Streamlit)
+_fichier_actif = None
+
+
+def _formater(resultats):
+    """Texte renvoyé au LLM par un outil + mémorisation des sources."""
+    if not resultats:
+        return "Aucun résultat."
+    blocs = []
+    for r in resultats:
+        m = r.metadata
+        _sources.append({"fichier": m["fichier"], "page": m["page"], "type": m["type"],
+                         "score": round(r.score or 0, 3), "image_path": m.get("image_path"),
+                         "extrait": r.text[:300]})
+        blocs.append(f"(source : {m['fichier']}, p. {m['page']}, {m['type']})\n{r.text}")
+    return "\n\n---\n\n".join(blocs)
+
+
+@tool
+def rechercher_texte(requete: str) -> str:
+    """Cherche dans le TEXTE des documents : procédures, fréquences d'entretien, valeurs,
+    explications. `requete` : mots-clés ou question (l'anglais marche mieux pour un manuel anglais)."""
+    return _formater(rechercher(requete, k=4, type_="texte", fichier=_fichier_actif))
+
+
+@tool
+def rechercher_tableaux(requete: str) -> str:
+    """Cherche dans les TABLEAUX des documents, en particulier les tableaux de dépannage
+    (symptôme, cause possible, solution). À utiliser pour une panne ou un comportement anormal."""
+    return _formater(rechercher(requete, k=2, type_="tableau", fichier=_fichier_actif))
+
+
+@tool
+def rechercher_images(requete: str) -> str:
+    """Cherche parmi les FIGURES des documents (photos, schémas) : emplacement d'une pièce,
+    d'un voyant, d'un bouchon, aspect d'un composant. Renvoie la légende et une description de chaque figure."""
+    resultats = rechercher(requete, k=3, type_="image", fichier=_fichier_actif)
+    texte = _formater(resultats)
+    # Complément CLIP : figures proches de la requête dans l'espace image/texte
+    try:
+        from images import rechercher_images_clip
+        vues = {s["image_path"] for s in _sources}
+        for noeud, score in rechercher_images_clip(requete, k=2):
+            m = noeud.metadata
+            if m.get("image_path") in vues or (_fichier_actif and m["fichier"] != _fichier_actif):
+                continue
+            _sources.append({"fichier": m["fichier"], "page": m["page"], "type": "image (CLIP)",
+                             "score": round(score or 0, 3), "image_path": m.get("image_path"),
+                             "extrait": m.get("legende", "")})
+            texte += f"\n\n---\n\n(source : {m['fichier']}, p. {m['page']}, image trouvée par CLIP)\n" \
+                     f"Légende : {m.get('legende', '')}"
+    except Exception:          # CLIP non disponible : on garde les descriptions seules
+        pass
+    return texte
+
+
+OUTILS = [rechercher_texte, rechercher_tableaux, rechercher_images]
+_agent = None
+
+
+def agent():
+    """Construit l'agent une seule fois : LLM + outils + consigne + mémoire de conversation."""
+    global _agent
+    if _agent is None:
+        llm = ChatOllama(model=MODELE_LLM, base_url=OLLAMA_URL, temperature=0.1)
+        _agent = create_agent(llm, tools=OUTILS, system_prompt=CONSIGNE_AGENT,
+                              checkpointer=InMemorySaver())
+    return _agent
+
+
+def repondre_agent(question, fil="demo", fichier=None):
+    """Pose une question à l'agent. Renvoie la réponse, les étapes (outils appelés) et les sources."""
+    global _fichier_actif
+    _sources.clear()
+    _fichier_actif = fichier
+    etat = agent().invoke({"messages": [{"role": "user", "content": question}]},
+                          config={"configurable": {"thread_id": fil}})
+
+    # On ne garde que les messages de ce tour (après la dernière question)
+    messages = etat["messages"]
+    debut = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    etapes = []
+    for m in messages[debut + 1:]:
+        if isinstance(m, AIMessage) and m.tool_calls:
+            for appel in m.tool_calls:
+                etapes.append({"outil": appel["name"], "arguments": appel["args"]})
+        elif isinstance(m, ToolMessage):
+            etapes.append({"resultat_de": m.name, "extrait": m.content[:200]})
+    return {"question": question, "reponse": messages[-1].content,
+            "etapes": etapes, "sources": list(_sources)}
+
+
+if __name__ == "__main__":
+    import logging
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+
+    r = repondre_agent("Le moteur surchauffe, que dois-je vérifier ?")
+    for e in r["etapes"]:
+        print("ÉTAPE :", e)
+    print("\nRÉPONSE :\n", r["reponse"])
