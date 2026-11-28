@@ -1,0 +1,19 @@
+# Environnement Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+
+# Fichiers générés automatiquement (recréés par l'extraction)
+data/images/
+data/tableaux/
+data/uploads/
+data/cache/
+
+# Éditeurs / système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

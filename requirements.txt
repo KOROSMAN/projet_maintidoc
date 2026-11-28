@@ -1,0 +1,21 @@
+# Extraction et indexation (LlamaIndex)
+llama-index-core
+llama-index-readers-file
+llama-index-vector-stores-postgres
+llama-index-embeddings-ollama
+pymupdf
+
+# Base de données
+psycopg[binary]
+
+# Modèles locaux
+ollama
+sentence-transformers
+pillow
+
+# Agent
+langchain
+langchain-ollama
+
+# Interface
+streamlit
