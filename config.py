@@ -33,7 +33,9 @@ DIMENSION_EMBEDDING = 1024                                   # taille des vecteu
 MODELE_VISION = os.getenv("MODELE_VISION", "qwen2.5vl:3b")   # décrit les images
 
 # --- CLIP (images et texte dans le même espace vectoriel) ---
-MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")
+MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encode les images
+MODELE_CLIP_TEXTE = os.getenv("MODELE_CLIP_TEXTE",
+                              "sentence-transformers/clip-ViT-B-32-multilingual-v1")  # encode les questions (multilingue)
 DIMENSION_CLIP = 512
 
 # --- Tables PGVector (LlamaIndex ajoute le préfixe "data_") ---

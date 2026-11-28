@@ -59,11 +59,17 @@ def preparer_noeuds(contenu):
     return noeuds
 
 
-def supprimer_fichier(nom_fichier, table=TABLE_TEXTE):
-    """Supprime les lignes d'un PDF déjà indexé, pour pouvoir le réindexer sans doublons."""
+def supprimer_fichier(nom_fichier, table=TABLE_TEXTE, types=None):
+    """Supprime les lignes d'un PDF déjà indexé (éventuellement seulement certains types),
+    pour pouvoir le réindexer sans doublons."""
     with connexion_sql() as conn:
         existe = conn.execute("SELECT to_regclass(%s)", (f"public.data_{table}",)).fetchone()[0]
-        if existe:
+        if not existe:
+            return
+        if types:
+            conn.execute(f"DELETE FROM data_{table} WHERE metadata_->>'fichier' = %s "
+                         "AND metadata_->>'type' = ANY(%s)", (nom_fichier, list(types)))
+        else:
             conn.execute(f"DELETE FROM data_{table} WHERE metadata_->>'fichier' = %s",
                          (nom_fichier,))
 
@@ -79,7 +85,7 @@ def indexer_pdf(chemin_pdf, pages=None):
     """Extraction + découpage + indexation d'un PDF. Renvoie le contenu extrait et les nœuds."""
     contenu = extraire_tout(chemin_pdf, pages)
     noeuds = preparer_noeuds(contenu)
-    supprimer_fichier(Path(chemin_pdf).name)
+    supprimer_fichier(Path(chemin_pdf).name, types=["texte", "tableau"])
     indexer_noeuds(noeuds)
     return contenu, noeuds
 
