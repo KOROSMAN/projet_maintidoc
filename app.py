@@ -2,7 +2,8 @@
 
 Lancement (depuis la racine du projet) :   streamlit run app.py
 
-- Barre latérale : charger un PDF, choisir les pages, l'indexer ; choisir le mode (agent ou RAG simple).
+- Barre latérale : charger un PDF, choisir les pages, l'indexer ; choisir le mode
+  (agent LangChain, agent LangGraph ou RAG simple).
 - Zone principale : conversation avec l'assistant ; chaque réponse affiche ses sources et ses images.
 """
 import logging
@@ -89,7 +90,8 @@ with st.sidebar:
         st.warning("Aucun document indexé (ou base PostgreSQL inaccessible).")
 
     st.subheader("2. Réglages")
-    mode = st.radio("Mode", ["Agent LangChain (choisit ses outils)", "RAG simple"])
+    mode = st.radio("Mode", ["Agent LangChain (choisit ses outils)",
+                             "Agent LangGraph (graphe écrit à la main)", "RAG simple"])
     perimetre = st.selectbox("Chercher dans", ["Tous les documents"] + list(docs))
     fichier_filtre = None if perimetre == "Tous les documents" else perimetre
     if st.button("Nouvelle conversation", use_container_width=True):
@@ -142,9 +144,12 @@ if question := st.chat_input("Votre question sur la documentation…"):
     with st.chat_message("assistant"):
         with st.spinner("Recherche dans la documentation…"):
             try:
-                if mode.startswith("Agent"):
+                if mode.startswith("Agent LangChain"):
                     from agent import repondre_agent
                     resultat = repondre_agent(question, fil=st.session_state.fil, fichier=fichier_filtre)
+                elif mode.startswith("Agent LangGraph"):
+                    from graphe_agent import repondre_graphe
+                    resultat = repondre_graphe(question, fil=st.session_state.fil, fichier=fichier_filtre)
                 else:
                     from rag import repondre
                     resultat = repondre(question, fichier=fichier_filtre)
