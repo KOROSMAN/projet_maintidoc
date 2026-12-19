@@ -12,8 +12,14 @@ Outils :
 
 Gestion du contexte : l'historique de la conversation est gardé en mémoire (checkpointer),
 par fil de discussion (thread_id) : on peut poser une question de suivi.
+
+Middlewares (ajoutés autour de la boucle de l'agent) :
+  garde_fou_securite    -> bloque AVANT l'agent les demandes de contournement d'une sécurité machine
+  gerer_erreurs_outils  -> si un outil plante (base PostgreSQL arrêtée...), le LLM est prévenu
+                           au lieu que toute la conversation s'arrête sur une exception
 """
 from langchain.agents import create_agent
+from langchain.agents.middleware import before_agent, wrap_tool_call
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_ollama import ChatOllama
@@ -104,6 +110,40 @@ def rechercher_images(requete: str) -> str:
 
 
 OUTILS = [rechercher_texte, rechercher_tableaux, rechercher_images]
+
+
+# ---------------------------------------------------------------- Middlewares
+
+# Demandes refusées : MaintiDoc aide à entretenir une machine, jamais à neutraliser une sécurité.
+MOTS_INTERDITS = ["contourner", "désactiver la sécurité", "desactiver la securite", "shunter",
+                  "neutraliser", "bypass", "retirer le carter", "sans protection"]
+MESSAGE_REFUS = ("Je ne peux pas aider à contourner ou neutraliser un dispositif de sécurité. "
+                 "Consultez le chapitre sécurité du manuel et votre responsable maintenance.")
+
+
+@before_agent(can_jump_to=["end"])
+def garde_fou_securite(state, runtime):
+    """Guardrail : filtre la question avant même d'appeler le LLM."""
+    texte = str(state["messages"][-1].content).lower()
+    if any(mot in texte for mot in MOTS_INTERDITS):
+        return {"messages": [AIMessage(MESSAGE_REFUS)], "jump_to": "end"}
+    return None          # rien à signaler : l'agent continue normalement
+
+
+@wrap_tool_call
+def gerer_erreurs_outils(request, handler):
+    """Un outil qui plante renvoie un message d'erreur au LLM au lieu d'interrompre l'agent."""
+    try:
+        return handler(request)
+    except Exception as erreur:
+        return ToolMessage(
+            content=f"Erreur de l'outil {request.tool_call['name']} : {erreur}. "
+                    "Explique à l'utilisateur que la documentation est momentanément inaccessible.",
+            tool_call_id=request.tool_call["id"], name=request.tool_call["name"],
+        )
+
+
+MIDDLEWARES = [garde_fou_securite, gerer_erreurs_outils]
 _agent = None
 
 
@@ -113,7 +153,7 @@ def agent():
     if _agent is None:
         llm = ChatOllama(model=MODELE_LLM, base_url=OLLAMA_URL, temperature=0.1)
         _agent = create_agent(llm, tools=OUTILS, system_prompt=CONSIGNE_AGENT,
-                              checkpointer=InMemorySaver())
+                              middleware=MIDDLEWARES, checkpointer=InMemorySaver())
     return _agent
 
 
@@ -132,7 +172,9 @@ def repondre_agent(question, fil="demo", fichier=None):
 
     # Garde-fou : si le modèle a répondu sans consulter la documentation, on lui demande
     # de chercher d'abord (fréquent avec un petit modèle sur une question de suivi).
-    if not _outil_appele_depuis_derniere_question(etat["messages"]):
+    # Pas de relance si la question a été bloquée par le middleware de sécurité.
+    bloquee = etat["messages"][-1].content == MESSAGE_REFUS
+    if not bloquee and not _outil_appele_depuis_derniere_question(etat["messages"]):
         etat = agent().invoke({"messages": [{"role": "user", "content":
             "Tu n'as consulté aucun outil. Cherche d'abord dans la documentation avec l'outil adapté, "
             "puis réponds à ma question précédente en citant les pages."}]}, config=config)
