@@ -162,25 +162,21 @@ def _outil_appele_depuis_derniere_question(messages):
     return any(isinstance(m, AIMessage) and m.tool_calls for m in messages[debut + 1:])
 
 
-def repondre_agent(question, fil="demo", fichier=None):
-    """Pose une question à l'agent. Renvoie la réponse, les étapes (outils appelés) et les sources."""
+# Message envoyé au modèle quand il a répondu sans chercher (aussi utilisé par graphe_agent.py)
+MESSAGE_RELANCE = ("Tu n'as consulté aucun outil. Cherche d'abord dans la documentation avec l'outil adapté, "
+                   "puis réponds à ma question précédente en citant les pages.")
+
+
+def preparer_recherche(fichier=None):
+    """Avant chaque question : vide les sources et limite (ou non) la recherche à un fichier."""
     global _fichier_actif
     _sources.clear()
     _fichier_actif = fichier
-    config = {"configurable": {"thread_id": fil}}
-    etat = agent().invoke({"messages": [{"role": "user", "content": question}]}, config=config)
 
-    # Garde-fou : si le modèle a répondu sans consulter la documentation, on lui demande
-    # de chercher d'abord (fréquent avec un petit modèle sur une question de suivi).
-    # Pas de relance si la question a été bloquée par le middleware de sécurité.
-    bloquee = etat["messages"][-1].content == MESSAGE_REFUS
-    if not bloquee and not _outil_appele_depuis_derniere_question(etat["messages"]):
-        etat = agent().invoke({"messages": [{"role": "user", "content":
-            "Tu n'as consulté aucun outil. Cherche d'abord dans la documentation avec l'outil adapté, "
-            "puis réponds à ma question précédente en citant les pages."}]}, config=config)
 
+def resumer_tour(question, messages):
+    """Réponse, étapes et sources du dernier tour, à partir des messages de la conversation."""
     # On ne garde que les messages de ce tour (après la dernière question)
-    messages = etat["messages"]
     debut = max(i for i, m in enumerate(messages)
                 if isinstance(m, HumanMessage) and m.content == question)
     etapes = []
@@ -192,6 +188,22 @@ def repondre_agent(question, fil="demo", fichier=None):
             etapes.append({"resultat_de": m.name, "extrait": m.content[:200]})
     return {"question": question, "reponse": messages[-1].content,
             "etapes": etapes, "sources": list(_sources)}
+
+
+def repondre_agent(question, fil="demo", fichier=None):
+    """Pose une question à l'agent. Renvoie la réponse, les étapes (outils appelés) et les sources."""
+    preparer_recherche(fichier)
+    config = {"configurable": {"thread_id": fil}}
+    etat = agent().invoke({"messages": [{"role": "user", "content": question}]}, config=config)
+
+    # Garde-fou : si le modèle a répondu sans consulter la documentation, on lui demande
+    # de chercher d'abord (fréquent avec un petit modèle sur une question de suivi).
+    # Pas de relance si la question a été bloquée par le middleware de sécurité.
+    bloquee = etat["messages"][-1].content == MESSAGE_REFUS
+    if not bloquee and not _outil_appele_depuis_derniere_question(etat["messages"]):
+        etat = agent().invoke({"messages": [{"role": "user", "content": MESSAGE_RELANCE}]}, config=config)
+
+    return resumer_tour(question, etat["messages"])
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ pillow
 # Agent
 langchain
 langchain-ollama
+langgraph
 
 # Interface
 streamlit
