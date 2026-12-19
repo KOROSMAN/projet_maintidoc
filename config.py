@@ -32,6 +32,10 @@ MODELE_EMBEDDING = os.getenv("MODELE_EMBEDDING", "bge-m3")  # vecteurs du texte
 DIMENSION_EMBEDDING = 1024                                   # taille des vecteurs bge-m3
 MODELE_VISION = os.getenv("MODELE_VISION", "qwen2.5vl:3b")   # décrit les images
 
+# --- Serveur MCP (mcp_server.py) ---
+MCP_HOTE = os.getenv("MCP_HOTE", "127.0.0.1")                # accessible depuis ce PC seulement
+MCP_PORT = int(os.getenv("MCP_PORT", "24001"))
+
 # --- CLIP (images et texte dans le même espace vectoriel) ---
 MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encode les images
 MODELE_CLIP_TEXTE = os.getenv("MODELE_CLIP_TEXTE",
