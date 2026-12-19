@@ -12,6 +12,9 @@ data/tableaux/
 data/uploads/
 data/cache/
 
+# LangGraph Studio (état local du serveur de développement)
+.langgraph_api/
+
 # Éditeurs / système
 .vscode/
 .idea/

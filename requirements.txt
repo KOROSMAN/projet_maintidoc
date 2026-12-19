@@ -17,6 +17,7 @@ pillow
 langchain
 langchain-ollama
 langgraph
+langgraph-cli[inmem]      # LangGraph Studio (serveur de développement)
 
 # Interface
 streamlit

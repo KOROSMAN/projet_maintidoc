@@ -22,7 +22,7 @@ from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
 from agent import (CONSIGNE_AGENT, MESSAGE_REFUS, MESSAGE_RELANCE, OUTILS,
-                   _outil_appele_depuis_derniere_question, garde_fou_securite,
+                   _outil_appele_depuis_derniere_question, _sources, garde_fou_securite,
                    preparer_recherche, resumer_tour)
 from config import MODELE_LLM, OLLAMA_URL
 
@@ -39,6 +39,7 @@ class EtatAgent(TypedDict):
 
 def garde_fou(etat):
     """Premier nœud : réutilise le middleware d'agent.py et remet la relance à zéro."""
+    _sources.clear()      # Studio appelle le graphe directement, sans passer par repondre_graphe
     refus = garde_fou_securite.before_agent(etat, None)
     if refus:
         return {"messages": refus["messages"], "relance": False}
