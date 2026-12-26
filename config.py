@@ -35,6 +35,7 @@ MODELE_VISION = os.getenv("MODELE_VISION", "qwen2.5vl:3b")   # décrit les image
 # --- Serveur MCP (mcp_server.py) ---
 MCP_HOTE = os.getenv("MCP_HOTE", "127.0.0.1")                # accessible depuis ce PC seulement
 MCP_PORT = int(os.getenv("MCP_PORT", "24001"))
+MCP_URL = os.getenv("MCP_URL", f"http://127.0.0.1:{MCP_PORT}/mcp")   # adresse utilisée par les clients
 
 # --- CLIP (images et texte dans le même espace vectoriel) ---
 MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encode les images

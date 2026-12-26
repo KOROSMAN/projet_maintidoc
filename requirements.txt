@@ -21,6 +21,7 @@ langgraph-cli[inmem]      # LangGraph Studio (serveur de développement)
 
 # MCP
 mcp<2                     # la version 2 renomme FastMCP et bloque langchain-mcp-adapters
+langchain-mcp-adapters    # outils MCP utilisables par un agent LangChain
 
 # Interface
 streamlit
