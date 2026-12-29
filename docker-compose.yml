@@ -1,8 +1,17 @@
-# Base PostgreSQL + pgvector pour MaintiDoc.
+# Bases de données de MaintiDoc.
 # Lancement : docker compose up -d
-# Les données sont conservées dans le volume "pgdata" (elles survivent à un redémarrage).
+# Les données sont conservées dans des volumes (elles survivent à un redémarrage).
 services:
-  db:
+  qdrant:                               # vecteurs du texte et des images
+    image: qdrant/qdrant:v1.21.0
+    container_name: maintidoc-qdrant
+    ports:
+      - "127.0.0.1:6333:6333"           # accessible depuis ce PC seulement ; tableau de bord : /dashboard
+    volumes:
+      - qdrant:/qdrant/storage
+    restart: unless-stopped
+
+  db:                                   # tickets de maintenance
     image: pgvector/pgvector:pg16
     container_name: maintidoc-db
     environment:
@@ -16,4 +25,5 @@ services:
     restart: unless-stopped
 
 volumes:
+  qdrant:
   pgdata:

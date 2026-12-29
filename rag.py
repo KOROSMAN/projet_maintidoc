@@ -1,6 +1,6 @@
 """Pipeline RAG : rechercher les passages utiles, puis faire rédiger la réponse par Qwen.
 
-    question -> recherche PGVector (top k) -> contexte numéroté [1] [2] ... -> Qwen (Ollama)
+    question -> recherche Qdrant (top k) -> contexte numéroté [1] [2] ... -> Qwen (Ollama)
              -> réponse fondée sur le contexte, avec citations [n] -> sources (fichier, page)
 """
 import ollama
@@ -26,7 +26,7 @@ _index = None
 
 
 def index():
-    """L'index PGVector, ouvert une seule fois puis réutilisé."""
+    """L'index Qdrant, ouvert une seule fois puis réutilisé."""
     global _index
     if _index is None:
         _index = charger_index()

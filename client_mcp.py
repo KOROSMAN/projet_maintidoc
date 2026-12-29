@@ -3,9 +3,9 @@
 Différence avec agent.py :
   - agent.py      : les outils sont des fonctions Python, dans le même programme.
   - client_mcp.py : les outils sont DÉCOUVERTS sur le serveur MCP et exécutés là-bas.
-                    Le client ne touche ni à PGVector, ni au manuel : il ne connaît qu'une adresse.
+                    Le client ne touche ni à Qdrant, ni au manuel : il ne connaît qu'une adresse.
 
-    question ─► agent client ─► serveur MCP ─► agent MaintiDoc ─► PGVector
+    question ─► agent client ─► serveur MCP ─► agent MaintiDoc ─► Qdrant
 
 Lancement (le serveur doit déjà tourner : python mcp_server.py) :   python client_mcp.py
 """

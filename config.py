@@ -24,7 +24,12 @@ PARC_MACHINES = DOSSIER_DATA / "parc_machines.csv"             # machines fictiv
 INTERVENTIONS = DOSSIER_DATA / "interventions.csv"             # leurs interventions passées
 UTILISATEURS = DOSSIER_DATA / "utilisateurs.csv"               # utilisateurs fictifs et leurs rôles
 
-# --- Base PostgreSQL + pgvector (conteneur Docker maintidoc-db) ---
+# --- Base vectorielle Qdrant (conteneur Docker maintidoc-qdrant) ---
+QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")      # pas "localhost" : 2 s de plus par requête sous Windows
+COLLECTION_TEXTE = os.getenv("COLLECTION_TEXTE", "maintidoc")      # texte, tableaux et descriptions d'images
+COLLECTION_CLIP = os.getenv("COLLECTION_CLIP", "maintidoc_clip")   # vecteurs CLIP des images
+
+# --- Base PostgreSQL (conteneur Docker maintidoc-db) : les tickets ---
 PG_HOTE = os.getenv("PG_HOTE", "localhost")
 PG_PORT = int(os.getenv("PG_PORT", "5432"))
 PG_UTILISATEUR = os.getenv("PG_UTILISATEUR", "postgres")
@@ -48,10 +53,6 @@ MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encod
 MODELE_CLIP_TEXTE = os.getenv("MODELE_CLIP_TEXTE",
                               "sentence-transformers/clip-ViT-B-32-multilingual-v1")  # encode les questions (multilingue)
 DIMENSION_CLIP = 512
-
-# --- Tables PGVector (LlamaIndex ajoute le préfixe "data_") ---
-TABLE_TEXTE = "maintidoc"          # texte, tableaux et descriptions d'images
-TABLE_CLIP = "maintidoc_clip"      # vecteurs CLIP des images
 
 # --- Tickets de maintenance (tickets.py, approbation.py) ---
 TABLE_TICKETS = os.getenv("TABLE_TICKETS", "tickets")

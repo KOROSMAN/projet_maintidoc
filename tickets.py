@@ -5,12 +5,12 @@
 Un brouillon n'est PAS enregistré ici : rien n'existe dans la base avant l'approbation.
 creer() exige le jeton de approbation.py : sans lui, aucun agent ne peut créer de ticket.
 """
+import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
 from approbation import verifier
-from config import TABLE_TICKETS
-from indexation import connexion_sql
+from config import PG_BASE, PG_HOTE, PG_MOT_DE_PASSE, PG_PORT, PG_UTILISATEUR, TABLE_TICKETS
 from parc import verifier_machine
 
 TITRE_MAX, DESCRIPTION_MAX = 120, 2000
@@ -26,6 +26,12 @@ CREATION = """CREATE TABLE IF NOT EXISTS {table} (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 )"""
 COLONNES = "id, equipment_id, title, description, status, approved_by, created_at"
+
+
+def connexion_sql():
+    """Connexion à PostgreSQL. Chaque requête est enregistrée immédiatement (autocommit)."""
+    return psycopg.connect(host=PG_HOTE, port=PG_PORT, user=PG_UTILISATEUR,
+                           password=PG_MOT_DE_PASSE, dbname=PG_BASE, autocommit=True, connect_timeout=5)
 
 
 def _executer(requete, valeurs):

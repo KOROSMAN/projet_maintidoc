@@ -1,14 +1,11 @@
 import psycopg, requests
 
-# 1) Postgres + pgvector
-conn = psycopg.connect("postgresql://postgres:postgres@localhost:5432/maintidoc", autocommit=True)
-conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-print("pgvector version :", conn.execute(
-    "SELECT extversion FROM pg_extension WHERE extname='vector'").fetchone()[0])
+from config import QDRANT_URL
 
-# Petit test de similarité : <-> = distance euclidienne entre vecteurs
-d = conn.execute("SELECT '[1,2,3]'::vector <-> '[1,2,4]'::vector").fetchone()[0]
-print("Distance entre [1,2,3] et [1,2,4] :", d)
+# 1) Qdrant (vecteurs) et PostgreSQL (tickets)
+print("Qdrant version :", requests.get(QDRANT_URL, timeout=5).json()["version"])
+conn = psycopg.connect("postgresql://postgres:postgres@localhost:5432/maintidoc", connect_timeout=5)
+print("PostgreSQL version :", conn.execute("SHOW server_version").fetchone()[0])
 
 # 2) Ollama
 r = requests.post("http://localhost:11434/api/generate",

@@ -15,7 +15,7 @@ par fil de discussion (thread_id) : on peut poser une question de suivi.
 
 Middlewares (ajoutés autour de la boucle de l'agent) :
   garde_fou_securite    -> bloque AVANT l'agent les demandes de contournement d'une sécurité machine
-  gerer_erreurs_outils  -> si un outil plante (base PostgreSQL arrêtée...), le LLM est prévenu
+  gerer_erreurs_outils  -> si un outil plante (base Qdrant arrêtée...), le LLM est prévenu
                            au lieu que toute la conversation s'arrête sur une exception
 """
 from langchain.agents import create_agent
@@ -139,7 +139,7 @@ def gerer_erreurs_outils(request, handler):
         return ToolMessage(
             content=f"Erreur de l'outil {request.tool_call['name']} : {erreur}. "
                     "Explique à l'utilisateur que la documentation est momentanément inaccessible.",
-            tool_call_id=request.tool_call["id"], name=request.tool_call["name"],
+            tool_call_id=request.tool_call["id"], name=request.tool_call["name"], status="error",
         )
 
 
@@ -174,6 +174,10 @@ def preparer_recherche(fichier=None):
     _fichier_actif = fichier
 
 
+MESSAGE_PANNE = ("La documentation est momentanément inaccessible (base de données arrêtée ?). "
+                 "Réessayez plus tard ou consultez le manuel papier.")
+
+
 def resumer_tour(question, messages):
     """Réponse, étapes et sources du dernier tour, à partir des messages de la conversation."""
     # On ne garde que les messages de ce tour (après la dernière question)
@@ -186,7 +190,11 @@ def resumer_tour(question, messages):
                 etapes.append({"outil": appel["name"], "arguments": appel["args"]})
         elif isinstance(m, ToolMessage):
             etapes.append({"resultat_de": m.name, "extrait": m.content[:200]})
-    return {"question": question, "reponse": messages[-1].content,
+    # Toutes les recherches ont échoué : c'est une panne, pas une information absente du manuel.
+    # Le LLM confond souvent les deux, donc le message est écrit ici.
+    recherches = [m for m in messages[debut + 1:] if isinstance(m, ToolMessage)]
+    panne = bool(recherches) and all(m.status == "error" for m in recherches)
+    return {"question": question, "reponse": MESSAGE_PANNE if panne else messages[-1].content,
             "etapes": etapes, "sources": list(_sources)}
 
 

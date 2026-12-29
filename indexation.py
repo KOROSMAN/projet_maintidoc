@@ -1,19 +1,20 @@
-"""Indexation : découpage en chunks, calcul des embeddings, stockage dans PGVector.
+"""Indexation : découpage en chunks, calcul des embeddings, stockage dans Qdrant.
 
-Chaîne :  extraction.py  ->  chunks (TextNode)  ->  bge-m3 (Ollama)  ->  PostgreSQL + pgvector
+Chaîne :  extraction.py  ->  chunks (TextNode)  ->  bge-m3 (Ollama)  ->  Qdrant
 """
+from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 
-import psycopg
 from llama_index.core import StorageContext, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import TextNode
 from llama_index.embeddings.ollama import OllamaEmbedding
-from llama_index.vector_stores.postgres import PGVectorStore
+from llama_index.vector_stores.qdrant import QdrantVectorStore
+from qdrant_client import QdrantClient, models
 
-from config import (CHEVAUCHEMENT, DIMENSION_EMBEDDING, MODELE_EMBEDDING, OLLAMA_URL,
-                    PG_BASE, PG_HOTE, PG_MOT_DE_PASSE, PG_PORT, PG_UTILISATEUR,
-                    TABLE_TEXTE, TAILLE_CHUNK)
+from config import (CHEVAUCHEMENT, COLLECTION_TEXTE, DIMENSION_EMBEDDING, MODELE_EMBEDDING,
+                    OLLAMA_URL, QDRANT_URL, TAILLE_CHUNK)
 from extraction import extraire_tout
 
 # Étiquettes utiles pour filtrer et citer, mais qu'on ne mélange pas au texte
@@ -21,10 +22,10 @@ from extraction import extraire_tout
 CLES_HORS_EMBEDDING = ["fichier", "page", "type", "image_path"]
 
 
-def connexion_sql():
-    """Connexion directe à PostgreSQL (pour compter ou supprimer des lignes)."""
-    return psycopg.connect(host=PG_HOTE, port=PG_PORT, user=PG_UTILISATEUR,
-                           password=PG_MOT_DE_PASSE, dbname=PG_BASE, autocommit=True)
+@lru_cache(maxsize=1)
+def client_qdrant():
+    """Connexion à Qdrant, ouverte une seule fois."""
+    return QdrantClient(url=QDRANT_URL, timeout=30)
 
 
 def modele_embedding():
@@ -32,16 +33,16 @@ def modele_embedding():
     return OllamaEmbedding(model_name=MODELE_EMBEDDING, base_url=OLLAMA_URL)
 
 
-def vector_store(table=TABLE_TEXTE, dimension=DIMENSION_EMBEDDING):
-    """La table PGVector. LlamaIndex la crée si besoin (nom réel : data_<table>)."""
-    return PGVectorStore.from_params(
-        host=PG_HOTE, port=str(PG_PORT), user=PG_UTILISATEUR,
-        password=PG_MOT_DE_PASSE, database=PG_BASE,
-        table_name=table, embed_dim=dimension, use_jsonb=True,
-        # Index HNSW : recherche rapide des vecteurs proches, mesurée en distance cosinus
-        hnsw_kwargs={"hnsw_m": 16, "hnsw_ef_construction": 64, "hnsw_ef_search": 40,
-                     "hnsw_dist_method": "vector_cosine_ops"},
-    )
+def vector_store(collection=COLLECTION_TEXTE, dimension=DIMENSION_EMBEDDING):
+    """La collection Qdrant, créée si besoin. Une collection = des points (vecteur + étiquettes)."""
+    client = client_qdrant()
+    if not client.collection_exists(collection):
+        # Qdrant construit un index HNSW : recherche rapide des vecteurs proches, en distance cosinus
+        client.create_collection(collection, vectors_config=models.VectorParams(
+            size=dimension, distance=models.Distance.COSINE))
+        for etiquette in ("fichier", "type"):       # étiquettes utilisées comme filtres
+            client.create_payload_index(collection, etiquette, models.PayloadSchemaType.KEYWORD)
+    return QdrantVectorStore(client=client, collection_name=collection)
 
 
 def preparer_noeuds(contenu):
@@ -59,24 +60,20 @@ def preparer_noeuds(contenu):
     return noeuds
 
 
-def supprimer_fichier(nom_fichier, table=TABLE_TEXTE, types=None):
-    """Supprime les lignes d'un PDF déjà indexé (éventuellement seulement certains types),
+def supprimer_fichier(nom_fichier, collection=COLLECTION_TEXTE, types=None):
+    """Supprime les points d'un PDF déjà indexé (éventuellement seulement certains types),
     pour pouvoir le réindexer sans doublons."""
-    with connexion_sql() as conn:
-        existe = conn.execute("SELECT to_regclass(%s)", (f"public.data_{table}",)).fetchone()[0]
-        if not existe:
-            return
-        if types:
-            conn.execute(f"DELETE FROM data_{table} WHERE metadata_->>'fichier' = %s "
-                         "AND metadata_->>'type' = ANY(%s)", (nom_fichier, list(types)))
-        else:
-            conn.execute(f"DELETE FROM data_{table} WHERE metadata_->>'fichier' = %s",
-                         (nom_fichier,))
+    if not client_qdrant().collection_exists(collection):
+        return
+    conditions = [models.FieldCondition(key="fichier", match=models.MatchValue(value=nom_fichier))]
+    if types:
+        conditions.append(models.FieldCondition(key="type", match=models.MatchAny(any=list(types))))
+    client_qdrant().delete(collection, points_selector=models.Filter(must=conditions), wait=True)
 
 
-def indexer_noeuds(noeuds, table=TABLE_TEXTE):
-    """Calcule les embeddings des nœuds et les enregistre dans PGVector."""
-    contexte = StorageContext.from_defaults(vector_store=vector_store(table))
+def indexer_noeuds(noeuds, collection=COLLECTION_TEXTE):
+    """Calcule les embeddings des nœuds et les enregistre dans Qdrant."""
+    contexte = StorageContext.from_defaults(vector_store=vector_store(collection))
     return VectorStoreIndex(noeuds, storage_context=contexte,
                             embed_model=modele_embedding(), show_progress=True)
 
@@ -90,17 +87,22 @@ def indexer_pdf(chemin_pdf, pages=None):
     return contenu, noeuds
 
 
-def charger_index(table=TABLE_TEXTE):
-    """Ouvre l'index déjà rempli dans PGVector (sans rien recalculer)."""
-    return VectorStoreIndex.from_vector_store(vector_store(table), embed_model=modele_embedding())
+def charger_index(collection=COLLECTION_TEXTE):
+    """Ouvre l'index déjà rempli dans Qdrant (sans rien recalculer)."""
+    return VectorStoreIndex.from_vector_store(vector_store(collection), embed_model=modele_embedding())
 
 
-def statistiques(table=TABLE_TEXTE):
-    """Nombre de lignes par fichier et par type dans la table."""
-    with connexion_sql() as conn:
-        return conn.execute(
-            f"SELECT metadata_->>'fichier', metadata_->>'type', count(*) FROM data_{table} "
-            "GROUP BY 1, 2 ORDER BY 1, 2").fetchall()
+def statistiques(collection=COLLECTION_TEXTE):
+    """[(fichier, type, nombre de points)], trié."""
+    if not client_qdrant().collection_exists(collection):
+        return []
+    compte, suite = Counter(), None
+    while True:       # Qdrant renvoie les points par pages de 1000
+        points, suite = client_qdrant().scroll(collection, limit=1000, offset=suite,
+                                               with_payload=["fichier", "type"], with_vectors=False)
+        compte.update((p.payload["fichier"], p.payload["type"]) for p in points)
+        if suite is None:
+            return [(fichier, type_, nombre) for (fichier, type_), nombre in sorted(compte.items())]
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ _verrou = asyncio.Lock()
 
 
 def _passages(requete, nombre):
-    """Passages trouvés dans PGVector, prêts à être envoyés en JSON."""
+    """Passages trouvés dans Qdrant, prêts à être envoyés en JSON."""
     return [{"fichier": r.metadata["fichier"], "page": r.metadata["page"], "type": r.metadata["type"],
              "score": round(r.score or 0, 3), "texte": r.text.replace("<br>", " ")}
             for r in rechercher(requete, k=nombre)]

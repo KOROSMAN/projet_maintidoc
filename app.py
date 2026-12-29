@@ -87,7 +87,7 @@ with st.sidebar:
         for fichier, types in docs.items():
             st.caption(f"📄 {fichier} — " + ", ".join(f"{n} {t}" for t, n in types.items()))
     else:
-        st.warning("Aucun document indexé (ou base PostgreSQL inaccessible).")
+        st.warning("Aucun document indexé (ou base Qdrant inaccessible).")
 
     st.subheader("2. Réglages")
     mode = st.radio("Mode", ["Agent LangChain (choisit ses outils)",
@@ -154,7 +154,7 @@ if question := st.chat_input("Votre question sur la documentation…"):
                     from rag import repondre
                     resultat = repondre(question, fichier=fichier_filtre)
             except Exception as erreur:
-                resultat = {"reponse": f"⚠️ Erreur : {erreur}\n\nVérifiez que Docker (PostgreSQL) "
+                resultat = {"reponse": f"⚠️ Erreur : {erreur}\n\nVérifiez que Docker (Qdrant) "
                                        "et Ollama sont démarrés.", "sources": []}
         st.markdown(resultat["reponse"])
         afficher_details(resultat)

@@ -1,12 +1,12 @@
 """Traitement des images : deux représentations complémentaires.
 
 1. Description textuelle : un modèle de vision (Qwen2.5-VL via Ollama) décrit l'image.
-   La description est indexée comme du texte (bge-m3, table data_maintidoc, type "image").
+   La description est indexée comme du texte (bge-m3, collection maintidoc, type "image").
    -> l'image devient interrogeable par des questions normales.
 
 2. Vecteur CLIP : CLIP place images et textes dans le MÊME espace de 512 dimensions.
    -> on peut chercher une image directement avec une phrase ("réservoir d'huile").
-   Les vecteurs sont rangés dans une table séparée (data_maintidoc_clip).
+   Les vecteurs sont rangés dans une collection séparée (maintidoc_clip).
 """
 import json
 import logging
@@ -17,8 +17,8 @@ import ollama
 from llama_index.core.schema import TextNode
 from llama_index.core.vector_stores import VectorStoreQuery
 
-from config import (DIMENSION_CLIP, DOSSIER_DATA, MODELE_CLIP, MODELE_CLIP_TEXTE,
-                    MODELE_VISION, OLLAMA_URL, TABLE_CLIP)
+from config import (COLLECTION_CLIP, DIMENSION_CLIP, DOSSIER_DATA, MODELE_CLIP, MODELE_CLIP_TEXTE,
+                    MODELE_VISION, OLLAMA_URL)
 from extraction import extraire_images
 from indexation import (CLES_HORS_EMBEDDING, indexer_noeuds, supprimer_fichier,
                         vector_store)
@@ -117,7 +117,7 @@ def vecteur_clip_texte(texte):
 
 
 def indexer_clip(images):
-    """Range les vecteurs CLIP des images dans la table data_maintidoc_clip."""
+    """Range les vecteurs CLIP des images dans la collection maintidoc_clip."""
     if not images:
         return
     vecteurs = vecteurs_clip_images([img.image_path for img in images])
@@ -129,12 +129,12 @@ def indexer_clip(images):
             metadata={k: m[k] for k in ("fichier", "page", "type", "legende", "image_path")},
             embedding=vecteur,           # vecteur déjà calculé par CLIP
         ))
-    vector_store(TABLE_CLIP, DIMENSION_CLIP).add(noeuds)
+    vector_store(COLLECTION_CLIP, DIMENSION_CLIP).add(noeuds)
 
 
 def rechercher_images_clip(question, k=3):
     """Cherche les images les plus proches d'une phrase, directement avec CLIP."""
-    store = vector_store(TABLE_CLIP, DIMENSION_CLIP)
+    store = vector_store(COLLECTION_CLIP, DIMENSION_CLIP)
     resultat = store.query(VectorStoreQuery(query_embedding=vecteur_clip_texte(question),
                                             similarity_top_k=k))
     return list(zip(resultat.nodes, resultat.similarities))
@@ -149,9 +149,9 @@ def indexer_images(chemin_pdf, pages=None, afficher=print, decrire=True):
     images = extraire_images(chemin_pdf, DOSSIER_DATA / "images" / Path(chemin_pdf).stem, pages)
     decrire_images(images, nom, afficher, decrire)
 
-    supprimer_fichier(nom, types=["image"])          # descriptions (table texte)
+    supprimer_fichier(nom, types=["image"])          # descriptions (collection texte)
     indexer_noeuds(noeuds_descriptions(images))
-    supprimer_fichier(nom, table=TABLE_CLIP)          # vecteurs CLIP
+    supprimer_fichier(nom, collection=COLLECTION_CLIP)          # vecteurs CLIP
     indexer_clip(images)
     return images
 
