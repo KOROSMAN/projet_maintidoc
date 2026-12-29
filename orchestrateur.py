@@ -18,6 +18,7 @@ Tous les outils sont sur le serveur MCP : l'orchestrateur n'accède ni au manuel
 Lancement (le serveur doit déjà tourner : python mcp_server.py) :   python orchestrateur.py
 """
 import json
+import logging
 import re
 import uuid
 from typing import Annotated, Literal, TypedDict
@@ -39,6 +40,7 @@ from client_mcp import _texte, client
 from config import MODELE_LLM, OLLAMA_URL
 from parc import IDENTIFIANT, ecrire_identifiants
 
+journal = logging.getLogger("maintidoc")
 llm = ChatOllama(model=MODELE_LLM, base_url=OLLAMA_URL, temperature=0)
 
 
@@ -71,7 +73,7 @@ AGENTS = {"documentation": "agent_documentaire", "historique": "agent_historique
 CONSIGNE_ORCHESTRATEUR = """Tu es l'orchestrateur d'un service de maintenance. Classe la demande dans UNE seule catégorie :
 - documentation : ce qu'on lit dans le manuel du constructeur. Panne, symptôme, procédure, type ou quantité
   d'huile, emplacement d'une pièce, fréquence d'entretien conseillée en général ;
-- historique : ce qu'on lit dans le registre de l'atelier, qui contient pour chaque machine (TOUR-01, TOUR-02…)
+- historique : ce qu'on lit dans le registre de l'atelier, qui contient pour chaque machine (TOUR-01, COMP-01…)
   son modèle, son atelier, sa dernière vidange, sa prochaine échéance et ses interventions passées.
   Compter ou lister ces machines aussi ;
 - tickets : la demande contient le mot « ticket » ou « demande d'intervention ».
@@ -82,6 +84,7 @@ questions relèvent de la documentation, même quand une machine est citée.
 Exemples :
 - « TOUR-01 ne démarre pas » : documentation (symptôme)
 - « TOUR-04 vibre beaucoup » : documentation (symptôme)
+- « COMP-01 perd de la pression » : documentation (symptôme)
 - « Comment vidanger TOUR-01 ? » : documentation (procédure)
 - « Quelle quantité d'huile pour TOUR-03 ? » : documentation (caractéristique du constructeur)
 - « TOUR-04 est de quel modèle ? » : historique (registre)
@@ -176,7 +179,8 @@ async def agent_documentaire(etat):
                      "id": "appel_impose", "type": "tool_call"}
             messages = [AIMessage("", tool_calls=[appel]), await outil.ainvoke(appel)]
         reponse = _texte(messages[-1])
-    except Exception:
+    except Exception as erreur:
+        journal.warning("agent_documentaire : %r", erreur)      # la vraie cause, pour l'administrateur
         reponse = MESSAGE_INACCESSIBLE
     return _rendre_la_main(etat, "agent_documentaire", messages, reponse)
 
@@ -189,7 +193,8 @@ appelle TOUJOURS get_equipment_history.
 - Elle porte sur des machines sans les nommer (« quelles machines… », « combien de tours… ») : un appel avec TOUTES."""
 
 # « ma machine », « ce tour »... : sans identifiant, on demande lequel au lieu de laisser le LLM en choisir un
-MACHINE_NON_NOMMEE = re.compile(r"\b(ma|mon|la|le|cette|ce|notre) (machine|tour)\b", re.IGNORECASE)
+MACHINE_NON_NOMMEE = re.compile(r"\b(ma|mon|la|le|cette|ce|notre) (machine|tour|compresseur)\b", re.IGNORECASE)
+FAMILLE = re.compile(r"\b(tours?|compresseurs?)\b", re.IGNORECASE)
 ATELIER = re.compile(r"\batelier ([a-z])\b", re.IGNORECASE)
 SUJET_MANUEL = re.compile(r"\b(huile|comment|procédure|panne|pièce)", re.IGNORECASE)
 
@@ -205,6 +210,9 @@ def _afficher_fiches(fiches, question):
     atelier = ATELIER.search(question)
     if len(fiches) > 1 and atelier:
         fiches = [f for f in fiches if f["atelier"].upper().endswith(" " + atelier[1].upper())]
+    familles = {f[:4].upper() for f in FAMILLE.findall(IDENTIFIANT.sub("", question))}      # « les compresseurs... » -> {"COMP"}
+    if len(fiches) > 1 and len(familles) == 1:
+        fiches = [f for f in fiches if f["machine_id"][:4] in familles]
     lignes = []
     if len(fiches) > 1:
         retards = [f["machine_id"] for f in fiches if f["statut"].startswith("EN RETARD")]
@@ -222,7 +230,7 @@ def _afficher_fiches(fiches, question):
 
 async def agent_historique(etat):
     nom, question = "agent_historique", ecrire_identifiants(_derniere_question(etat))
-    citees = sorted(set(re.findall(r"TOUR-\d+", question)))
+    citees = sorted({m[0].upper() for m in IDENTIFIANT.finditer(question)})
     if MACHINE_NON_NOMMEE.search(question) and not citees:
         return _rendre_la_main(etat, nom, [], "De quelle machine s'agit-il ? Donnez son identifiant (ex. TOUR-01).")
     try:
@@ -241,7 +249,8 @@ async def agent_historique(etat):
         erreurs = [_erreur_outil(m) for m in resultats if m.status == "error"]
         fiches = [f for m in resultats if m.status != "error" for f in _blocs_json(m)]
         reponse = "\n\n".join(erreurs + ([_afficher_fiches(fiches, question)] if fiches else []))
-    except Exception:
+    except Exception as erreur:
+        journal.warning("agent_historique : %r", erreur)
         messages, reponse = [], MESSAGE_INACCESSIBLE
     return _rendre_la_main(etat, nom, messages, reponse)
 

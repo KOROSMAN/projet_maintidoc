@@ -9,12 +9,14 @@ from datetime import date
 
 from config import INTERVENTIONS, PARC_MACHINES
 
-IDENTIFIANT = re.compile(r"\btour[\s-]*(?:n°\s*)?0*(\d+)\b", re.IGNORECASE)      # « tour 3 », « Tour n°3 »...
+# « tour 3 », « Tour n°3 », « compresseur 2 »... mais pas « compresseur 2 étages » ni « compresseur 15 kW »
+IDENTIFIANT = re.compile(r"\b(tour|compresseur|comp)[\s-]*(?:n°\s*)?0*(\d+)\b"
+                         r"(?![.,]?\d)(?!\s*(?:étages?|pistons?|bars?|kw|cv|ch|litres?|l|m3|tr|mors)\b)", re.IGNORECASE)
 
 
 def ecrire_identifiants(texte):
-    """« le tour 3 » devient « le TOUR-03 » : le format du registre."""
-    return IDENTIFIANT.sub(lambda m: f"TOUR-{int(m[1]):02d}", texte)
+    """« le tour 3 » devient « le TOUR-03 », « compresseur 2 » devient « COMP-02 » : le format du registre."""
+    return IDENTIFIANT.sub(lambda m: f"{m[1][:4].upper()}-{int(m[2]):02d}", texte)
 
 
 def machines():

@@ -6,6 +6,9 @@ avec les mêmes métadonnées de base :
     page    : numéro de page (1..N) -> pour citer la page
     type    : "texte" | "image" | "tableau" -> pour filtrer la recherche
 """
+import json
+import re
+from functools import lru_cache
 from pathlib import Path
 
 import pymupdf
@@ -16,6 +19,8 @@ from llama_index.readers.file import PyMuPDFReader
 from config import DOSSIER_DATA
 
 TAILLE_MIN_IMAGE = 100  # pixels : on ignore logos et icônes
+TEXTE_MIN_PAGE = 50     # caractères : en dessous, la page est sans doute un scan
+MOTS_MIN_OCR = 25       # en dessous, c'est un dessin avec des repères (1, 2, A...), pas du texte
 ZOOM_TABLEAU = 3        # 3 x 72 dpi = 216 dpi : captures lisibles par le modèle de vision
 
 
@@ -50,8 +55,31 @@ def _garder(numero_page, pages):
     return pages is None or numero_page in pages
 
 
+@lru_cache(maxsize=1)
+def _moteur_ocr():
+    """RapidOCR : reconnaissance de texte locale, sur processeur (chargée seulement si besoin)."""
+    from rapidocr import RapidOCR
+    return RapidOCR(params={"Global.log_level": "error",
+                            "EngineConfig.onnxruntime.intra_op_num_threads": 4})   # pas plus rapide au-delà
+
+
+def lire_page_scannee(chemin_pdf, numero_page):
+    """Texte d'une page scannée, ou "" si c'est un dessin. Résultat gardé en cache (5 à 15 s par page)."""
+    fichier_cache = DOSSIER_DATA / "cache" / f"ocr_{Path(chemin_pdf).stem}.json"
+    fichier_cache.parent.mkdir(parents=True, exist_ok=True)
+    cache = json.loads(fichier_cache.read_text(encoding="utf-8")) if fichier_cache.exists() else {}
+    cle = str(numero_page)
+    if cle not in cache:
+        with pymupdf.open(chemin_pdf) as pdf:
+            image = pdf[numero_page - 1].get_pixmap(dpi=150).tobytes("png")
+        cache[cle] = "\n".join(_moteur_ocr()(image).txts or [])
+        fichier_cache.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    texte = cache[cle]
+    return texte if len(re.findall(r"[A-Za-zÀ-ÿ]{3,}", texte)) >= MOTS_MIN_OCR else ""
+
+
 def extraire_texte(chemin_pdf, pages=None):
-    """Un Document par page (PyMuPDFReader de LlamaIndex)."""
+    """Un Document par page (PyMuPDFReader de LlamaIndex). Une page scannée est lue par OCR."""
     chemin_pdf = Path(chemin_pdf)
     documents = PyMuPDFReader().load_data(file_path=chemin_pdf)
     resultats = []
@@ -59,8 +87,13 @@ def extraire_texte(chemin_pdf, pages=None):
         numero_page = int(doc.metadata["source"])
         if not _garder(numero_page, pages):
             continue
-        doc.metadata = {"fichier": chemin_pdf.name, "page": numero_page, "type": "texte"}
+        doc.metadata = {"fichier": chemin_pdf.name, "page": numero_page, "type": "texte", "ocr": False}
         doc.set_content(_nettoyer(doc.text))
+        if len(doc.text.strip()) < TEXTE_MIN_PAGE:
+            doc.set_content(lire_page_scannee(chemin_pdf, numero_page))
+            doc.metadata["ocr"] = True
+            if not doc.text:             # page blanche ou dessin : rien à indexer
+                continue
         resultats.append(doc)
     return resultats
 
@@ -79,10 +112,13 @@ def extraire_images(chemin_pdf, dossier_sortie, pages=None):
             xref, largeur, hauteur = info[0], info[2], info[3]
             if largeur < TAILLE_MIN_IMAGE or hauteur < TAILLE_MIN_IMAGE:
                 continue
+            emplacements = page.get_image_rects(xref)
+            if not emplacements:          # image déclarée dans le PDF mais jamais affichée
+                continue
             image = pdf.extract_image(xref)
             chemin = dossier / f"page{numero_page}_img{index + 1}.{image['ext']}"
             chemin.write_bytes(image["image"])
-            rect = page.get_image_rects(xref)[0]
+            rect = emplacements[0]
             resultats.append(ImageDocument(
                 image_path=str(chemin),
                 metadata={
@@ -127,15 +163,18 @@ def extraire_tableaux(chemin_pdf, dossier_sortie, pages=None):
     return resultats
 
 
-def extraire_tout(chemin_pdf, pages=None):
+def extraire_tout(chemin_pdf, pages=None, images=True):
     """Point d'entrée unique utilisé par l'indexation.
-    pages : liste de numéros de pages à traiter (None = tout le PDF)."""
+    pages : liste de numéros de pages à traiter (None = tout le PDF).
+    images=False : texte et tableaux seulement (images.py extrait lui-même les images)."""
     nom = Path(chemin_pdf).stem
-    return {
+    contenu = {
         "texte": extraire_texte(chemin_pdf, pages),
-        "images": extraire_images(chemin_pdf, DOSSIER_DATA / "images" / nom, pages),
         "tableaux": extraire_tableaux(chemin_pdf, DOSSIER_DATA / "tableaux" / nom, pages),
     }
+    if images:
+        contenu["images"] = extraire_images(chemin_pdf, DOSSIER_DATA / "images" / nom, pages)
+    return contenu
 
 
 if __name__ == "__main__":

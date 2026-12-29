@@ -1,14 +1,18 @@
 """Utilisateurs fictifs de l'atelier (data/utilisateurs.csv) et leurs droits.
 
-    lecteur      -> consulte
-    technicien   -> consulte et approuve des tickets
-    responsable  -> consulte et approuve des tickets
+    lecteur      -> lit les documents généraux
+    technicien   -> lit aussi les documents d'atelier, approuve des tickets
+    responsable  -> lit tout (y compris les cahiers des charges), approuve des tickets
 """
 import csv
 
 from config import UTILISATEURS
 
 ROLES_APPROBATION = ("technicien", "responsable")
+# Niveaux d'accès des documents (colonne "acces" de data/corpus.csv) lisibles par chaque rôle
+NIVEAUX = {"lecteur": ["general"],
+           "technicien": ["general", "atelier"],
+           "responsable": ["general", "atelier", "responsable"]}
 
 
 def utilisateurs():
@@ -25,3 +29,13 @@ def verifier_droit_approbation(identifiant):
     if utilisateur["role"] not in ROLES_APPROBATION:
         raise PermissionError(f"{utilisateur['nom']} ({utilisateur['role']}) n'a pas le droit d'approuver un ticket.")
     return utilisateur
+
+
+def niveaux_accessibles(identifiant=None):
+    """Niveaux de documents lisibles. Personne non identifiée : documents généraux seulement."""
+    if not identifiant:
+        return NIVEAUX["lecteur"]
+    utilisateur = utilisateurs().get(identifiant.strip().lower())
+    if utilisateur is None:
+        raise PermissionError(f"Utilisateur « {identifiant} » inconnu.")
+    return NIVEAUX.get(utilisateur["role"], NIVEAUX["lecteur"])

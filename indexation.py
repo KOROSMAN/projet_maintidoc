@@ -2,6 +2,7 @@
 
 Chaîne :  extraction.py  ->  chunks (TextNode)  ->  bge-m3 (Ollama)  ->  Qdrant
 """
+import re
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -9,17 +10,24 @@ from pathlib import Path
 from llama_index.core import StorageContext, VectorStoreIndex
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import TextNode
+from llama_index.core.vector_stores import FilterCondition, FilterOperator, MetadataFilter, MetadataFilters
 from llama_index.embeddings.ollama import OllamaEmbedding
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models
 
 from config import (CHEVAUCHEMENT, COLLECTION_TEXTE, DIMENSION_EMBEDDING, MODELE_EMBEDDING,
                     OLLAMA_URL, QDRANT_URL, TAILLE_CHUNK)
+from corpus import EN_VIGUEUR, etiquettes, marques
 from extraction import extraire_tout
+from utilisateurs import niveaux_accessibles
 
 # Étiquettes utiles pour filtrer et citer, mais qu'on ne mélange pas au texte
 # transformé en vecteur (elles n'aident pas à trouver le bon passage).
-CLES_HORS_EMBEDDING = ["fichier", "page", "type", "image_path"]
+# Le titre du document, lui, reste mélangé au texte : il dit de quelle machine parle le passage.
+CLES_HORS_EMBEDDING = ["fichier", "page", "type", "image_path", "ocr", "famille", "marque", "version",
+                       "statut", "acces"]
+MOTS_MIN_PASSAGE = 8
+ETIQUETTES_FILTRES = ["fichier", "type", "famille", "marque", "statut", "acces"]
 
 
 @lru_cache(maxsize=1)
@@ -40,7 +48,7 @@ def vector_store(collection=COLLECTION_TEXTE, dimension=DIMENSION_EMBEDDING):
         # Qdrant construit un index HNSW : recherche rapide des vecteurs proches, en distance cosinus
         client.create_collection(collection, vectors_config=models.VectorParams(
             size=dimension, distance=models.Distance.COSINE))
-        for etiquette in ("fichier", "type"):       # étiquettes utilisées comme filtres
+        for etiquette in ETIQUETTES_FILTRES:
             client.create_payload_index(collection, etiquette, models.PayloadSchemaType.KEYWORD)
     return QdrantVectorStore(client=client, collection_name=collection)
 
@@ -48,13 +56,16 @@ def vector_store(collection=COLLECTION_TEXTE, dimension=DIMENSION_EMBEDDING):
 def preparer_noeuds(contenu):
     """Transforme le contenu extrait en morceaux (TextNode) prêts à être vectorisés.
 
-    - Texte : découpé en chunks d'environ TAILLE_CHUNK tokens.
+    - Texte : découpé en chunks d'environ TAILLE_CHUNK tokens. Les fragments presque sans mots
+      (numéros de pièces isolés d'un schéma) sont écartés.
     - Tableaux : gardés entiers (couper un tableau séparerait un symptôme de sa solution).
     """
     decoupeur = SentenceSplitter(chunk_size=TAILLE_CHUNK, chunk_overlap=CHEVAUCHEMENT)
-    noeuds = decoupeur.get_nodes_from_documents(contenu["texte"])
+    noeuds = [n for n in decoupeur.get_nodes_from_documents(contenu["texte"])
+              if len(re.findall(r"[^\W\d_]{3,}", n.text)) >= MOTS_MIN_PASSAGE]
     noeuds += [TextNode(text=t.text, metadata=dict(t.metadata)) for t in contenu["tableaux"]]
     for noeud in noeuds:
+        noeud.metadata.update(etiquettes(noeud.metadata["fichier"]))     # version, droits d'accès...
         noeud.excluded_embed_metadata_keys = CLES_HORS_EMBEDDING
         noeud.excluded_llm_metadata_keys = ["image_path"]
     return noeuds
@@ -80,11 +91,28 @@ def indexer_noeuds(noeuds, collection=COLLECTION_TEXTE):
 
 def indexer_pdf(chemin_pdf, pages=None):
     """Extraction + découpage + indexation d'un PDF. Renvoie le contenu extrait et les nœuds."""
-    contenu = extraire_tout(chemin_pdf, pages)
+    contenu = extraire_tout(chemin_pdf, pages, images=False)
     noeuds = preparer_noeuds(contenu)
     supprimer_fichier(Path(chemin_pdf).name, types=["texte", "tableau"])
     indexer_noeuds(noeuds)
     return contenu, noeuds
+
+
+def filtres(utilisateur=None, type_=None, fichier=None, famille=None, anciennes=False, marque=None):
+    """Filtres appliqués PAR QDRANT, avant la recherche : un passage interdit n'arrive jamais au LLM.
+    Sans utilisateur, seuls les documents généraux sont visibles."""
+    conditions = [MetadataFilter(key="acces", value=niveaux_accessibles(utilisateur), operator=FilterOperator.IN)]
+    if not anciennes:                          # par défaut, on ignore les versions remplacées
+        conditions.append(MetadataFilter(key="statut", value=EN_VIGUEUR))
+    for cle, valeur in (("type", type_), ("fichier", fichier)):
+        if valeur:
+            conditions.append(MetadataFilter(key=cle, value=valeur))
+    if famille:
+        conditions.append(MetadataFilter(key="famille", value=[famille, "commun"], operator=FilterOperator.IN))
+    if marque:       # question sur un LeBlond : jamais l'huile du manuel South Bend
+        autres = [m for m in marques() if m != marque]
+        conditions.append(MetadataFilter(key="marque", value=autres, operator=FilterOperator.NIN))
+    return MetadataFilters(filters=conditions, condition=FilterCondition.AND)
 
 
 def charger_index(collection=COLLECTION_TEXTE):

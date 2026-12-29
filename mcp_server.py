@@ -37,6 +37,7 @@ _verrou = asyncio.Lock()
 def _passages(requete, nombre):
     """Passages trouvés dans Qdrant, prêts à être envoyés en JSON."""
     return [{"fichier": r.metadata["fichier"], "page": r.metadata["page"], "type": r.metadata["type"],
+             "document": r.metadata["document"], "version": r.metadata["version"],
              "score": round(r.score or 0, 3), "texte": r.text.replace("<br>", " ")}
             for r in rechercher(requete, k=nombre)]
 
@@ -68,7 +69,8 @@ def _identifiant(texte):
 async def rechercher_documentation(requete: str, nombre: int = 4) -> list[dict]:
     """Cherche dans la documentation technique indexée et renvoie les passages bruts
     (texte, tableaux, descriptions d'images) avec leur fichier, leur page et leur score.
-    Le manuel est en anglais : des mots-clés en anglais marchent mieux.
+    Deux familles de machines : tours et compresseurs d'air. Documents en anglais : des mots-clés
+    en anglais marchent mieux. Seuls les documents généraux sont accessibles ici.
     `nombre` : nombre de passages, de 1 à 10."""
     return await asyncio.to_thread(_passages, requete, max(1, min(nombre, 10)))
 
@@ -86,7 +88,7 @@ async def rag_maintidoc(question: str, chemin_image: str = "") -> str:
 async def get_equipment_history(equipment_id: str) -> list[dict]:
     """Historique d'une machine de l'atelier (lecture seule) : modèle, atelier, dernière vidange, prochaine
     échéance, retard et interventions passées. `equipment_id` : identifiant au format TOUR-01
-    (« tour 3 » s'écrit TOUR-03), ou TOUTES pour obtenir la fiche de chaque machine
+    ou COMP-01 (« tour 3 » s'écrit TOUR-03, « compresseur 2 » COMP-02), ou TOUTES pour la fiche de chaque machine
     (utile aussi pour les lister, les compter ou chercher celles d'un atelier)."""
     return await asyncio.to_thread(parc.historique, _identifiant(equipment_id))
 
@@ -94,7 +96,7 @@ async def get_equipment_history(equipment_id: str) -> list[dict]:
 @mcp.tool()
 async def get_open_tickets(equipment_id: str) -> list[dict]:
     """Tickets de maintenance ouverts (lecture seule), les plus récents d'abord.
-    `equipment_id` : identifiant au format TOUR-01, ou TOUTES."""
+    `equipment_id` : identifiant au format TOUR-01 ou COMP-01, ou TOUTES."""
     return await asyncio.to_thread(tickets.ouverts, _identifiant(equipment_id))
 
 

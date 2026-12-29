@@ -96,9 +96,9 @@ graph = creer_graphe()
 graphe_memoire = creer_graphe(InMemorySaver())
 
 
-def repondre_graphe(question, fil="demo", fichier=None):
+def repondre_graphe(question, fil="demo", fichier=None, utilisateur=None):
     """Comme repondre_agent, avec le graphe : même format de réponse."""
-    preparer_recherche(fichier)
+    preparer_recherche(question, fichier, utilisateur)
     etat = graphe_memoire.invoke({"messages": [HumanMessage(question)]},
                                  config={"configurable": {"thread_id": fil}})
     return resumer_tour(question, etat["messages"])

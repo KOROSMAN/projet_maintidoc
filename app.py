@@ -13,32 +13,22 @@ from pathlib import Path
 import streamlit as st
 
 from config import DOSSIER_DATA, MODELE_LLM, PAGES_PAR_DEFAUT, PDF_PAR_DEFAUT
+from corpus import etiquettes, lire_pages
+from utilisateurs import niveaux_accessibles, utilisateurs
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 st.set_page_config(page_title="MaintiDoc", page_icon="🔧", layout="wide")
 
 
-def lire_pages(texte):
-    """'56-66, 76-78' -> [56, ..., 66, 76, 77, 78] ; vide -> None (toutes les pages)."""
-    pages = []
-    for morceau in texte.replace(" ", "").split(","):
-        if not morceau:
-            continue
-        if "-" in morceau:
-            debut, fin = morceau.split("-")
-            pages += list(range(int(debut), int(fin) + 1))
-        else:
-            pages.append(int(morceau))
-    return pages or None
-
-
-def documents_indexes():
-    """{fichier: {type: nombre}} d'après la base (vide si la base est inaccessible)."""
+def documents_indexes(utilisateur):
+    """{fichier: {type: nombre}} des documents que la personne peut lire (vide si la base est inaccessible)."""
     from indexation import statistiques
     try:
         resultat = {}
+        niveaux = niveaux_accessibles(utilisateur)
         for fichier, type_, nombre in statistiques():
-            resultat.setdefault(fichier, {})[type_] = nombre
+            if etiquettes(fichier)["acces"] in niveaux:
+                resultat.setdefault(fichier, {})[type_] = nombre
         return resultat
     except Exception:
         return {}
@@ -65,12 +55,20 @@ with st.sidebar:
     st.title("🔧 MaintiDoc")
     st.caption("Assistant documentaire pour la maintenance — RAG multimodal agentique")
 
+    # Identité de démonstration, sans mot de passe : la connexion viendra avec l'API FastAPI
+    personnes = utilisateurs()
+    utilisateur = st.selectbox("Utilisateur (démo)", list(personnes),
+                               format_func=lambda i: f"{personnes[i]['nom']} ({personnes[i]['role']})")
+    if st.session_state.get("utilisateur") != utilisateur:      # autre personne : conversation neuve
+        st.session_state.utilisateur = utilisateur
+        st.session_state.messages, st.session_state.fil = [], str(uuid.uuid4())
+
     st.subheader("1. Documents")
     fichier_charge = st.file_uploader("Charger un PDF", type="pdf")
     pages_texte = st.text_input("Pages à indexer (vide = toutes)", placeholder="ex. 56-66, 76-78")
     decrire = st.checkbox("Décrire les images avec le modèle de vision (lent)", value=True)
 
-    if st.button("Indexer ce PDF", disabled=fichier_charge is None, use_container_width=True):
+    if st.button("Indexer ce PDF", disabled=fichier_charge is None or personnes[utilisateur]["role"] == "lecteur", use_container_width=True):
         dossier = DOSSIER_DATA / "uploads"
         dossier.mkdir(parents=True, exist_ok=True)
         chemin = dossier / fichier_charge.name
@@ -81,18 +79,22 @@ with st.sidebar:
                                              use_container_width=True):
         indexer(PDF_PAR_DEFAUT, PAGES_PAR_DEFAUT, decrire)
 
-    docs = documents_indexes()
+    docs = documents_indexes(utilisateur)
     if docs:
-        st.markdown("**Documents indexés**")
-        for fichier, types in docs.items():
-            st.caption(f"📄 {fichier} — " + ", ".join(f"{n} {t}" for t, n in types.items()))
+        with st.expander(f"Documents accessibles ({len(docs)})"):
+            for fichier, types in docs.items():
+                infos = etiquettes(fichier)
+                remplace = "" if infos["statut"] == "en vigueur" else ", ⚠️ version remplacée"
+                st.caption(f"📄 {infos['document']} — version {infos['version']}{remplace} — "
+                           + ", ".join(f"{n} {t}" for t, n in types.items()))
     else:
         st.warning("Aucun document indexé (ou base Qdrant inaccessible).")
 
     st.subheader("2. Réglages")
     mode = st.radio("Mode", ["Agent LangChain (choisit ses outils)",
                              "Agent LangGraph (graphe écrit à la main)", "RAG simple"])
-    perimetre = st.selectbox("Chercher dans", ["Tous les documents"] + list(docs))
+    perimetre = st.selectbox("Chercher dans", ["Tous les documents"] + list(docs),
+                             format_func=lambda f: f if f == "Tous les documents" else etiquettes(f)["document"])
     fichier_filtre = None if perimetre == "Tous les documents" else perimetre
     if st.button("Nouvelle conversation", use_container_width=True):
         st.session_state.messages = []
@@ -115,8 +117,9 @@ def afficher_details(details):
     if sources:
         with st.expander(f"📚 Sources ({len(sources)})"):
             for s in sources:
-                st.markdown(f"**{s['fichier']} — page {s['page']}** ({s['type']}, score {s['score']})")
-                st.caption(s["extrait"][:300])
+                st.markdown(f"**{s['document']}, page {s['page']}** ({s['type']}, version {s['version']}, "
+                            f"score {s['score']})")
+                st.caption(f"{s['fichier']} — {s['extrait'][:300]}")
         vues = []   # (chemin de l'image, légende courte), sans doublon
         for s in sources:
             chemin = s.get("image_path")
@@ -146,13 +149,15 @@ if question := st.chat_input("Votre question sur la documentation…"):
             try:
                 if mode.startswith("Agent LangChain"):
                     from agent import repondre_agent
-                    resultat = repondre_agent(question, fil=st.session_state.fil, fichier=fichier_filtre)
+                    resultat = repondre_agent(question, fil=st.session_state.fil, fichier=fichier_filtre,
+                                              utilisateur=utilisateur)
                 elif mode.startswith("Agent LangGraph"):
                     from graphe_agent import repondre_graphe
-                    resultat = repondre_graphe(question, fil=st.session_state.fil, fichier=fichier_filtre)
+                    resultat = repondre_graphe(question, fil=st.session_state.fil, fichier=fichier_filtre,
+                                               utilisateur=utilisateur)
                 else:
                     from rag import repondre
-                    resultat = repondre(question, fichier=fichier_filtre)
+                    resultat = repondre(question, fichier=fichier_filtre, utilisateur=utilisateur)
             except Exception as erreur:
                 resultat = {"reponse": f"⚠️ Erreur : {erreur}\n\nVérifiez que Docker (Qdrant) "
                                        "et Ollama sont démarrés.", "sources": []}

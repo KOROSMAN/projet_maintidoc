@@ -24,5 +24,8 @@ Thumbs.db
 # Manuel constructeur (droits d'auteur) : à télécharger, voir README
 data/southbend_lathe_manual.pdf
 
+# PDF du corpus : à télécharger avec « python corpus.py telecharger »
+data/corpus/
+
 # Jupyter
 .ipynb_checkpoints/

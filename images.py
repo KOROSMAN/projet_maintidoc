@@ -19,8 +19,9 @@ from llama_index.core.vector_stores import VectorStoreQuery
 
 from config import (COLLECTION_CLIP, DIMENSION_CLIP, DOSSIER_DATA, MODELE_CLIP, MODELE_CLIP_TEXTE,
                     MODELE_VISION, OLLAMA_URL)
+from corpus import etiquettes
 from extraction import extraire_images
-from indexation import (CLES_HORS_EMBEDDING, indexer_noeuds, supprimer_fichier,
+from indexation import (CLES_HORS_EMBEDDING, filtres, indexer_noeuds, supprimer_fichier,
                         vector_store)
 
 CONSIGNE_DESCRIPTION = """Tu es un technicien de maintenance. Cette image provient d'un manuel de maintenance.
@@ -77,7 +78,8 @@ def noeuds_descriptions(images):
         texte = (f"Image page {m['page']}. Légende : {legende}.\n"
                  f"Description : {m.get('description', '')}")
         noeud = TextNode(text=texte, metadata={k: m[k] for k in
-                                               ("fichier", "page", "type", "legende", "image_path")})
+                                               ("fichier", "page", "type", "legende", "image_path")}
+                         | etiquettes(m["fichier"]))
         noeud.excluded_embed_metadata_keys = CLES_HORS_EMBEDDING + ["legende"]
         noeud.excluded_llm_metadata_keys = ["image_path"]
         noeuds.append(noeud)
@@ -126,17 +128,18 @@ def indexer_clip(images):
         m = image.metadata
         noeuds.append(TextNode(
             text=m.get("legende") or f"Image page {m['page']}",
-            metadata={k: m[k] for k in ("fichier", "page", "type", "legende", "image_path")},
+            metadata={k: m[k] for k in ("fichier", "page", "type", "legende", "image_path")} | etiquettes(m["fichier"]),
             embedding=vecteur,           # vecteur déjà calculé par CLIP
         ))
     vector_store(COLLECTION_CLIP, DIMENSION_CLIP).add(noeuds)
 
 
-def rechercher_images_clip(question, k=3):
-    """Cherche les images les plus proches d'une phrase, directement avec CLIP."""
+def rechercher_images_clip(question, k=3, utilisateur=None, fichier=None, marque=None):
+    """Cherche les images les plus proches d'une phrase, directement avec CLIP,
+    parmi celles que l'utilisateur a le droit de voir."""
     store = vector_store(COLLECTION_CLIP, DIMENSION_CLIP)
     resultat = store.query(VectorStoreQuery(query_embedding=vecteur_clip_texte(question),
-                                            similarity_top_k=k))
+                                            similarity_top_k=k, filters=filtres(utilisateur, fichier=fichier, marque=marque)))
     return list(zip(resultat.nodes, resultat.similarities))
 
 

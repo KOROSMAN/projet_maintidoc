@@ -4,6 +4,8 @@ llama-index-readers-file
 llama-index-vector-stores-qdrant
 llama-index-embeddings-ollama
 pymupdf
+rapidocr                  # OCR local des pages scannées
+onnxruntime
 
 # Bases de données
 qdrant-client<1.22        # même version que le serveur dans docker-compose.yml

@@ -26,6 +26,7 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 
 from config import MODELE_LLM, OLLAMA_URL
+from corpus import marque_citee
 from rag import rechercher
 
 CONSIGNE_AGENT = """Tu es MaintiDoc, un assistant documentaire pour les techniciens de maintenance.
@@ -39,10 +40,13 @@ Méthode :
    - rechercher_images pour savoir OÙ se trouve une pièce, ou décrire une figure ;
    - rechercher_texte pour une procédure, une fréquence, une valeur, une explication.
    Tu peux appeler plusieurs outils, ou le même outil avec d'autres mots-clés si le résultat ne suffit pas.
-   Les documents sont en anglais : cherche avec des mots-clés en anglais (ex. "headstock oil", "motor overheats").
+   Les documents parlent de deux familles de machines : les tours (lathe) et les compresseurs d'air (air compressor).
+   Ils sont en anglais : cherche avec des mots-clés en anglais, en nommant la machine
+   (ex. "lathe headstock oil", "air compressor intake filter").
 2. Un tableau de dépannage contient PLUSIEURS symptômes : n'utilise que la ligne dont le symptôme
    correspond exactement à la question, et ignore les autres lignes.
-3. Ne mélange pas les informations de composants différents (huile de la poupée/headstock,
+3. Chaque passage commence par le titre de son document : vérifie qu'il parle de la machine de la question.
+   Ne mélange pas non plus les informations de composants différents (huile de la poupée/headstock,
    de la boîte/gearbox, du tablier/apron, des glissières/ways…).
 4. Réponds UNIQUEMENT avec ce que les outils ont renvoyé. Cite chaque information avec sa source,
    au format (fichier, p. N). Si les outils ne donnent pas la réponse, dis :
@@ -54,6 +58,11 @@ Méthode :
 _sources = []
 # Limite optionnelle à un seul fichier (ex. le PDF chargé dans Streamlit)
 _fichier_actif = None
+# Personne qui pose la question : ses droits filtrent la recherche. Ce n'est pas un paramètre des outils,
+# donc le LLM ne peut pas le changer.
+_utilisateur_actif = None
+# Marque nommée dans la question (ex. LeBlond) : les manuels des autres marques sont exclus
+_marque_active = None
 
 
 def _formater(resultats):
@@ -63,11 +72,12 @@ def _formater(resultats):
     blocs = []
     for r in resultats:
         m = r.metadata
-        _sources.append({"fichier": m["fichier"], "page": m["page"], "type": m["type"],
+        _sources.append({"fichier": m["fichier"], "page": m["page"], "type": m["type"], "document": m["document"],
+                         "version": m["version"],
                          "score": round(r.score or 0, 3), "image_path": m.get("image_path"),
                          "extrait": r.text[:300]})
         texte = r.text.replace("<br>", " ")      # tableaux : retours à la ligne des cellules
-        blocs.append(f"(source : {m['fichier']}, p. {m['page']}, {m['type']})\n{texte}")
+        blocs.append(f"[{m['document']}] (source : {m['fichier']}, p. {m['page']}, {m['type']})\n{texte}")
     return "\n\n---\n\n".join(blocs)
 
 
@@ -75,31 +85,36 @@ def _formater(resultats):
 def rechercher_texte(requete: str) -> str:
     """Cherche dans le TEXTE des documents : procédures, fréquences d'entretien, valeurs,
     explications. `requete` : mots-clés ou question (l'anglais marche mieux pour un manuel anglais)."""
-    return _formater(rechercher(requete, k=4, type_="texte", fichier=_fichier_actif))
+    return _formater(rechercher(requete, k=4, type_="texte", fichier=_fichier_actif,
+                                 utilisateur=_utilisateur_actif, marque=_marque_active))
 
 
 @tool
 def rechercher_tableaux(requete: str) -> str:
     """Cherche dans les TABLEAUX des documents, en particulier les tableaux de dépannage
     (symptôme, cause possible, solution). À utiliser pour une panne ou un comportement anormal."""
-    return _formater(rechercher(requete, k=2, type_="tableau", fichier=_fichier_actif))
+    return _formater(rechercher(requete, k=2, type_="tableau", fichier=_fichier_actif,
+                                 utilisateur=_utilisateur_actif, marque=_marque_active))
 
 
 @tool
 def rechercher_images(requete: str) -> str:
     """Cherche parmi les FIGURES des documents (photos, schémas) : emplacement d'une pièce,
     d'un voyant, d'un bouchon, aspect d'un composant. Renvoie la légende et une description de chaque figure."""
-    resultats = rechercher(requete, k=3, type_="image", fichier=_fichier_actif)
+    resultats = rechercher(requete, k=3, type_="image", fichier=_fichier_actif,
+                           utilisateur=_utilisateur_actif, marque=_marque_active)
     texte = _formater(resultats)
     # Complément CLIP : figures proches de la requête dans l'espace image/texte
     try:
         from images import rechercher_images_clip
         vues = {s["image_path"] for s in _sources}
-        for noeud, score in rechercher_images_clip(requete, k=2):
+        for noeud, score in rechercher_images_clip(requete, k=2, utilisateur=_utilisateur_actif, fichier=_fichier_actif,
+                                                    marque=_marque_active):
             m = noeud.metadata
-            if m.get("image_path") in vues or (_fichier_actif and m["fichier"] != _fichier_actif):
+            if m.get("image_path") in vues:
                 continue
             _sources.append({"fichier": m["fichier"], "page": m["page"], "type": "image (CLIP)",
+                             "document": m["document"], "version": m["version"],
                              "score": round(score or 0, 3), "image_path": m.get("image_path"),
                              "extrait": m.get("legende", "")})
             texte += f"\n\n---\n\n(source : {m['fichier']}, p. {m['page']}, image trouvée par CLIP)\n" \
@@ -167,11 +182,11 @@ MESSAGE_RELANCE = ("Tu n'as consulté aucun outil. Cherche d'abord dans la docum
                    "puis réponds à ma question précédente en citant les pages.")
 
 
-def preparer_recherche(fichier=None):
-    """Avant chaque question : vide les sources et limite (ou non) la recherche à un fichier."""
-    global _fichier_actif
+def preparer_recherche(question, fichier=None, utilisateur=None):
+    """Avant chaque question : vide les sources, note qui la pose et limite (ou non) la recherche à un fichier."""
+    global _fichier_actif, _utilisateur_actif, _marque_active
     _sources.clear()
-    _fichier_actif = fichier
+    _fichier_actif, _utilisateur_actif, _marque_active = fichier, utilisateur, marque_citee(question)
 
 
 MESSAGE_PANNE = ("La documentation est momentanément inaccessible (base de données arrêtée ?). "
@@ -198,9 +213,9 @@ def resumer_tour(question, messages):
             "etapes": etapes, "sources": list(_sources)}
 
 
-def repondre_agent(question, fil="demo", fichier=None):
+def repondre_agent(question, fil="demo", fichier=None, utilisateur=None):
     """Pose une question à l'agent. Renvoie la réponse, les étapes (outils appelés) et les sources."""
-    preparer_recherche(fichier)
+    preparer_recherche(question, fichier, utilisateur)
     config = {"configurable": {"thread_id": fil}}
     etat = agent().invoke({"messages": [{"role": "user", "content": question}]}, config=config)
 
