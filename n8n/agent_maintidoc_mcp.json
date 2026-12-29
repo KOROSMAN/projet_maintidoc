@@ -1,0 +1,130 @@
+{
+  "name": "AGENT MAINTIDOC MCP",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "id": "ce0678ad-5844-42e4-a72f-db1f43dba185",
+      "name": "When chat message received",
+      "webhookId": "a6a92acb-4606-4caa-a475-29c8f3121176"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "Tu es l'assistant d'un atelier de maintenance. Tu ne connais pas les machines : appelle TOUJOURS un outil avant de répondre, y compris pour une question de suivi.\n\n- rag_maintidoc pour répondre à une question : c'est l'outil à utiliser par défaut. Laisse chemin_image vide, sauf si on te donne le chemin d'une photo.\n- rechercher_documentation seulement si on te demande les passages ou les extraits du manuel. La page à citer est le champ \"page\" de chaque passage.\n\nLes outils ne voient pas notre conversation : envoie toujours une question complète, qui nomme la pièce concernée, sans adoucir ni changer les mots de l'utilisateur.\nRéponds en français, uniquement avec ce que l'outil a renvoyé, en gardant les sources (fichier, page). Si l'outil refuse, ne trouve pas ou renvoie une erreur, dis-le simplement. N'invente rien."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        224,
+        0
+      ],
+      "id": "33a4f587-c5ad-4c77-aba3-a8c2ac58b798",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:7b",
+        "options": {
+          "temperature": 0.1,
+          "numCtx": 8192
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        96,
+        208
+      ],
+      "id": "22dae604-defb-4244-a7cc-73fb7b2d1182",
+      "name": "Ollama Chat Model"
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.4,
+      "position": [
+        240,
+        208
+      ],
+      "id": "cf816564-1945-4ef2-95ca-6149f29b9d6a",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "endpointUrl": "http://127.0.0.1:24001/mcp",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        384,
+        240
+      ],
+      "id": "17b739c2-050b-4c1d-9e2d-3e34a18e3cf3",
+      "name": "MCP Client"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MCP Client": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
