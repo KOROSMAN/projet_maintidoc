@@ -17,6 +17,7 @@ DOSSIER_DATA = Path(os.getenv("DOSSIER_DATA", RACINE / "data"))
 PDF_PAR_DEFAUT = DOSSIER_DATA / "southbend_lathe_manual.pdf"
 PAGES_PAR_DEFAUT = list(range(56, 67)) + list(range(76, 79))
 PDF_ARTICLE = DOSSIER_DATA / "attention_is_all_you_need.pdf"   # 2e document de test
+PARC_MACHINES = DOSSIER_DATA / "parc_machines.csv"             # machines fictives, lu par orchestrateur.py
 
 # --- Base PostgreSQL + pgvector (conteneur Docker maintidoc-db) ---
 PG_HOTE = os.getenv("PG_HOTE", "localhost")

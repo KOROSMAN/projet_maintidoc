@@ -1,0 +1,6 @@
+machine_id,modele,atelier,derniere_vidange,intervalle_mois
+TOUR-01,SB1012,Atelier A,2026-06-15,12
+TOUR-02,SB1014,Atelier A,2025-09-10,12
+TOUR-03,SB1037,Atelier B,2026-07-20,6
+TOUR-04,SB1013,Atelier B,2026-08-31,6
+TOUR-05,SB1038,Atelier C,2026-04-02,6

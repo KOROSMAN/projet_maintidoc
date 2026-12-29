@@ -1,6 +1,7 @@
 {
   "dependencies": ["."],
   "graphs": {
-    "maintidoc": "./graphe_agent.py:graph"
+    "maintidoc": "./graphe_agent.py:graph",
+    "multi_agents": "./orchestrateur.py:graph"
   }
 }
