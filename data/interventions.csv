@@ -1,0 +1,10 @@
+equipment_id,date,type,description,technicien
+TOUR-01,2026-06-15,vidange,"Vidange annuelle : poupée, boîte de vitesses et tablier",sam
+TOUR-01,2026-02-03,dépannage,Fusible remplacé dans l'armoire électrique,alex
+TOUR-02,2025-09-10,vidange,"Vidange annuelle : poupée, boîte de vitesses et tablier",sam
+TOUR-02,2026-05-22,réglage,Courroies retendues,sam
+TOUR-02,2026-11-18,contrôle,"Bruit léger au démarrage, à surveiller",alex
+TOUR-03,2026-07-20,vidange,"Vidange semestrielle : poupée, boîte de vitesses et tablier",alex
+TOUR-04,2026-08-31,vidange,"Vidange semestrielle : poupée, boîte de vitesses et tablier",sam
+TOUR-04,2026-10-07,nettoyage,Filtre à air de l'armoire électrique nettoyé,sam
+TOUR-05,2026-04-02,vidange,"Vidange semestrielle : poupée, boîte de vitesses et tablier",alex

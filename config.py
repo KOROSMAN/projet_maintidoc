@@ -6,10 +6,13 @@ Chaque valeur peut être remplacée par une variable d'environnement
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 # --- Dossiers ---
 # Chemins calculés à partir de l'emplacement de ce fichier : ils restent justes
 # que le code soit lancé depuis la racine du projet ou depuis notebooks/.
 RACINE = Path(__file__).resolve().parent
+load_dotenv(RACINE / ".env")          # une variable déjà définie dans le terminal garde la priorité
 DOSSIER_DATA = Path(os.getenv("DOSSIER_DATA", RACINE / "data"))
 # Document principal : manuel du tour South Bend EVS (144 pages).
 # On n'indexe que les pages utiles à un technicien : Maintenance (56-66)
@@ -17,7 +20,9 @@ DOSSIER_DATA = Path(os.getenv("DOSSIER_DATA", RACINE / "data"))
 PDF_PAR_DEFAUT = DOSSIER_DATA / "southbend_lathe_manual.pdf"
 PAGES_PAR_DEFAUT = list(range(56, 67)) + list(range(76, 79))
 PDF_ARTICLE = DOSSIER_DATA / "attention_is_all_you_need.pdf"   # 2e document de test
-PARC_MACHINES = DOSSIER_DATA / "parc_machines.csv"             # machines fictives, lu par orchestrateur.py
+PARC_MACHINES = DOSSIER_DATA / "parc_machines.csv"             # machines fictives
+INTERVENTIONS = DOSSIER_DATA / "interventions.csv"             # leurs interventions passées
+UTILISATEURS = DOSSIER_DATA / "utilisateurs.csv"               # utilisateurs fictifs et leurs rôles
 
 # --- Base PostgreSQL + pgvector (conteneur Docker maintidoc-db) ---
 PG_HOTE = os.getenv("PG_HOTE", "localhost")
@@ -47,6 +52,11 @@ DIMENSION_CLIP = 512
 # --- Tables PGVector (LlamaIndex ajoute le préfixe "data_") ---
 TABLE_TEXTE = "maintidoc"          # texte, tableaux et descriptions d'images
 TABLE_CLIP = "maintidoc_clip"      # vecteurs CLIP des images
+
+# --- Tickets de maintenance (tickets.py, approbation.py) ---
+TABLE_TICKETS = os.getenv("TABLE_TICKETS", "tickets")
+SECRET_APPROBATION = os.getenv("SECRET_APPROBATION", "")     # à définir dans .env, jamais dans le code
+DUREE_APPROBATION = 300                                      # validité d'un jeton, en secondes
 
 # --- Découpage du texte ---
 TAILLE_CHUNK = 512     # en tokens

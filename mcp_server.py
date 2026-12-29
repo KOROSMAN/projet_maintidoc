@@ -6,6 +6,9 @@ l'Inspector peuvent les découvrir et les appeler sans connaître notre code.
 Outils :
   rechercher_documentation -> les passages BRUTS du manuel (fichier, page), sans LLM
   rag_maintidoc            -> la RÉPONSE sourcée de l'agent MaintiDoc, avec une photo en option
+  get_equipment_history    -> la fiche d'une machine et ses interventions passées
+  get_open_tickets         -> les tickets ouverts d'une machine
+  create_ticket            -> crée un ticket, SEULEMENT avec le jeton signé d'une approbation humaine
 
 Lancement (depuis la racine du projet) :   python mcp_server.py
 Adresse :                                  http://127.0.0.1:24001/mcp
@@ -16,6 +19,8 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+import parc
+import tickets
 from agent import repondre_agent
 from config import MCP_HOTE, MCP_PORT
 from images import decrire_image
@@ -52,6 +57,10 @@ def _repondre(question, chemin_image):
     return resultat["reponse"] + "\n\nPages consultées : " + ", ".join(f"{f} p. {p}" for f, p in pages)
 
 
+def _identifiant(texte):
+    return parc.ecrire_identifiants(texte.strip().upper())
+
+
 # Les outils sont asynchrones et le travail se fait dans un thread (to_thread) :
 # le serveur reste disponible pendant que le LLM rédige.
 
@@ -71,6 +80,29 @@ async def rag_maintidoc(question: str, chemin_image: str = "") -> str:
     `chemin_image` (optionnel) : chemin, sur la machine du serveur, d'une photo à décrire."""
     async with _verrou:
         return await asyncio.to_thread(_repondre, question, chemin_image)
+
+
+@mcp.tool()
+async def get_equipment_history(equipment_id: str) -> list[dict]:
+    """Historique d'une machine de l'atelier (lecture seule) : modèle, atelier, dernière vidange, prochaine
+    échéance, retard et interventions passées. `equipment_id` : identifiant au format TOUR-01
+    (« tour 3 » s'écrit TOUR-03), ou TOUTES pour obtenir la fiche de chaque machine
+    (utile aussi pour les lister, les compter ou chercher celles d'un atelier)."""
+    return await asyncio.to_thread(parc.historique, _identifiant(equipment_id))
+
+
+@mcp.tool()
+async def get_open_tickets(equipment_id: str) -> list[dict]:
+    """Tickets de maintenance ouverts (lecture seule), les plus récents d'abord.
+    `equipment_id` : identifiant au format TOUR-01, ou TOUTES."""
+    return await asyncio.to_thread(tickets.ouverts, _identifiant(equipment_id))
+
+
+@mcp.tool()
+async def create_ticket(equipment_id: str, title: str, description: str, approval_token: str) -> dict:
+    """Crée un ticket de maintenance déjà approuvé par une personne. `approval_token` est fourni par
+    l'application après l'approbation : il ne peut pas être inventé ni demandé à l'utilisateur."""
+    return await asyncio.to_thread(tickets.creer, equipment_id, title, description, approval_token)
 
 
 if __name__ == "__main__":

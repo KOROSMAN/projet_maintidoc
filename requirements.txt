@@ -23,6 +23,9 @@ langgraph-cli[inmem]      # LangGraph Studio (serveur de développement)
 mcp<2                     # la version 2 renomme FastMCP et bloque langchain-mcp-adapters
 langchain-mcp-adapters    # outils MCP utilisables par un agent LangChain
 
+# Configuration
+python-dotenv             # lit les secrets dans le fichier .env
+
 # Interface
 streamlit
 
