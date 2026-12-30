@@ -48,6 +48,11 @@ def decrire_image(chemin_image, legende=""):
     return reponse["message"]["content"].strip()
 
 
+def question_avec_photo(question, chemin_image):
+    """Le LLM ne voit pas la photo : on ajoute sa description à la question."""
+    return f"{question}\n\nDescription de la photo jointe : {decrire_image(chemin_image)}"
+
+
 def decrire_images(images, nom_pdf, afficher=print, decrire=True):
     """Décrit toutes les images, avec un cache JSON : une image déjà décrite n'est pas
     redécrite (le modèle de vision est lent, ~20-60 s par image sur processeur)."""

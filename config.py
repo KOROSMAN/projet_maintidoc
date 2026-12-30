@@ -50,6 +50,20 @@ MCP_HOTE = os.getenv("MCP_HOTE", "127.0.0.1")                # accessible depuis
 MCP_PORT = int(os.getenv("MCP_PORT", "24001"))
 MCP_URL = os.getenv("MCP_URL", f"http://127.0.0.1:{MCP_PORT}/mcp")   # adresse utilisée par les clients
 
+# --- API FastAPI (api.py) et comptes (comptes.py) ---
+API_HOTE = os.getenv("API_HOTE", "127.0.0.1")                # accessible depuis ce PC seulement
+API_PORT = int(os.getenv("API_PORT", "8000"))
+API_URL = os.getenv("API_URL", f"http://127.0.0.1:{API_PORT}")       # adresse utilisée par Streamlit (et le bot)
+TABLE_COMPTES = os.getenv("TABLE_COMPTES", "comptes")
+TABLE_SESSIONS = os.getenv("TABLE_SESSIONS", "sessions")
+DUREE_SESSION = 8 * 3600                                     # une journée de travail, en secondes
+QUESTIONS_PAR_MINUTE = int(os.getenv("QUESTIONS_PAR_MINUTE", "10"))  # par personne
+ECHECS_CONNEXION = 5                                         # mots de passe faux acceptés en 5 minutes
+DOSSIER_UPLOADS = DOSSIER_DATA / "uploads"                   # PDF ajoutés depuis l'interface
+DOSSIER_PHOTOS = DOSSIER_UPLOADS / "photos"                  # photos jointes, effacées après la réponse
+TAILLE_PHOTO_MAX = 10 * 1024 * 1024
+TAILLE_PDF_MAX = 50 * 1024 * 1024
+
 # --- CLIP (images et texte dans le même espace vectoriel) ---
 MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encode les images
 MODELE_CLIP_TEXTE = os.getenv("MODELE_CLIP_TEXTE",
@@ -60,6 +74,7 @@ DIMENSION_CLIP = 512
 TABLE_TICKETS = os.getenv("TABLE_TICKETS", "tickets")
 SECRET_APPROBATION = os.getenv("SECRET_APPROBATION", "")     # à définir dans .env, jamais dans le code
 DUREE_APPROBATION = 300                                      # validité d'un jeton, en secondes
+DUREE_IDENTITE = 300                                         # validité de l'identité transmise au serveur MCP
 
 # --- Découpage du texte ---
 TAILLE_CHUNK = 512     # en tokens

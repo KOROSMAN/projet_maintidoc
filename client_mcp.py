@@ -19,6 +19,7 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import garde_fou_securite
+from approbation import ENTETE_IDENTITE, signer_identite
 from config import MCP_URL, MODELE_LLM, OLLAMA_URL
 
 CONSIGNE_CLIENT = """Tu es l'assistant d'un atelier de maintenance. Tu ne connais pas les machines :
@@ -34,7 +35,17 @@ pièce concernée (« À quelle fréquence changer l'huile de la poupée ? », j
 Réponds en français, uniquement avec ce que l'outil a renvoyé, en gardant les sources (fichier, page).
 Si l'outil ne trouve pas ou renvoie une erreur, dis-le simplement. N'invente rien."""
 
-client = MultiServerMCPClient({"maintidoc": {"url": MCP_URL, "transport": "streamable_http"}})
+
+def client_pour(utilisateur=None):
+    """Client MCP au nom d'une personne connectée. Son identité signée voyage dans un en-tête HTTP : le LLM
+    ne la voit pas et ne peut pas la changer. Sans personne : documents généraux seulement."""
+    connexion = {"url": MCP_URL, "transport": "streamable_http"}
+    if utilisateur:
+        connexion["headers"] = {ENTETE_IDENTITE: signer_identite(utilisateur)}
+    return MultiServerMCPClient({"maintidoc": connexion})
+
+
+client = client_pour()
 _agent = None
 
 

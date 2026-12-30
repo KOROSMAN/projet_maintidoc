@@ -21,11 +21,17 @@ def utilisateurs():
         return {u["identifiant"]: u for u in csv.DictReader(f)}
 
 
-def verifier_droit_approbation(identifiant):
-    """Renvoie l'utilisateur s'il a le droit d'approuver un ticket, sinon lève PermissionError."""
+def trouver(identifiant):
+    """Ligne de l'utilisateur, ou PermissionError s'il n'existe pas."""
     utilisateur = utilisateurs().get(identifiant.strip().lower())
     if utilisateur is None:
         raise PermissionError(f"Utilisateur « {identifiant} » inconnu.")
+    return utilisateur
+
+
+def verifier_droit_approbation(identifiant):
+    """Renvoie l'utilisateur s'il a le droit d'approuver un ticket, sinon lève PermissionError."""
+    utilisateur = trouver(identifiant)
     if utilisateur["role"] not in ROLES_APPROBATION:
         raise PermissionError(f"{utilisateur['nom']} ({utilisateur['role']}) n'a pas le droit d'approuver un ticket.")
     return utilisateur
@@ -35,7 +41,4 @@ def niveaux_accessibles(identifiant=None):
     """Niveaux de documents lisibles. Personne non identifiée : documents généraux seulement."""
     if not identifiant:
         return NIVEAUX["lecteur"]
-    utilisateur = utilisateurs().get(identifiant.strip().lower())
-    if utilisateur is None:
-        raise PermissionError(f"Utilisateur « {identifiant} » inconnu.")
-    return NIVEAUX.get(utilisateur["role"], NIVEAUX["lecteur"])
+    return NIVEAUX.get(trouver(identifiant)["role"], NIVEAUX["lecteur"])

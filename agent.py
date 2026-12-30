@@ -18,6 +18,8 @@ Middlewares (ajoutés autour de la boucle de l'agent) :
   gerer_erreurs_outils  -> si un outil plante (base Qdrant arrêtée...), le LLM est prévenu
                            au lieu que toute la conversation s'arrête sur une exception
 """
+from contextvars import ContextVar
+
 from langchain.agents import create_agent
 from langchain.agents.middleware import before_agent, wrap_tool_call
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -54,15 +56,21 @@ Méthode :
 5. Réponds dans la langue de la question. Tu ne pilotes aucune machine et ne garantis aucun diagnostic :
    rappelle de respecter les consignes de sécurité du manuel avant toute intervention."""
 
-# Sources trouvées pendant la question en cours (affichées ensuite dans l'interface)
-_sources = []
-# Limite optionnelle à un seul fichier (ex. le PDF chargé dans Streamlit)
-_fichier_actif = None
-# Personne qui pose la question : ses droits filtrent la recherche. Ce n'est pas un paramètre des outils,
-# donc le LLM ne peut pas le changer.
-_utilisateur_actif = None
-# Marque nommée dans la question (ex. LeBlond) : les manuels des autres marques sont exclus
-_marque_active = None
+# Ce que les outils doivent savoir sur la question en cours. Ce ne sont pas des paramètres des outils,
+# donc le LLM ne peut pas les changer :
+#   filtres : utilisateur (ses droits), fichier (limite optionnelle), marque nommée dans la question
+#   sources : passages trouvés, affichés ensuite dans l'interface
+# ContextVar = une valeur PAR question : quand l'API sert deux personnes en même temps, elles ne partagent
+# ni leurs sources, ni surtout leurs droits. Valeur par défaut (LangGraph Studio) : droits d'un lecteur.
+_question_en_cours = ContextVar("question_en_cours", default={"filtres": {}, "sources": []})
+
+
+def _filtres():
+    return _question_en_cours.get()["filtres"]
+
+
+def sources_trouvees():
+    return _question_en_cours.get()["sources"]
 
 
 def _formater(resultats):
@@ -72,7 +80,7 @@ def _formater(resultats):
     blocs = []
     for r in resultats:
         m = r.metadata
-        _sources.append({"fichier": m["fichier"], "page": m["page"], "type": m["type"], "document": m["document"],
+        sources_trouvees().append({"fichier": m["fichier"], "page": m["page"], "type": m["type"], "document": m["document"],
                          "version": m["version"],
                          "score": round(r.score or 0, 3), "image_path": m.get("image_path"),
                          "extrait": r.text[:300]})
@@ -85,35 +93,31 @@ def _formater(resultats):
 def rechercher_texte(requete: str) -> str:
     """Cherche dans le TEXTE des documents : procédures, fréquences d'entretien, valeurs,
     explications. `requete` : mots-clés ou question (l'anglais marche mieux pour un manuel anglais)."""
-    return _formater(rechercher(requete, k=4, type_="texte", fichier=_fichier_actif,
-                                 utilisateur=_utilisateur_actif, marque=_marque_active))
+    return _formater(rechercher(requete, k=4, type_="texte", **_filtres()))
 
 
 @tool
 def rechercher_tableaux(requete: str) -> str:
     """Cherche dans les TABLEAUX des documents, en particulier les tableaux de dépannage
     (symptôme, cause possible, solution). À utiliser pour une panne ou un comportement anormal."""
-    return _formater(rechercher(requete, k=2, type_="tableau", fichier=_fichier_actif,
-                                 utilisateur=_utilisateur_actif, marque=_marque_active))
+    return _formater(rechercher(requete, k=2, type_="tableau", **_filtres()))
 
 
 @tool
 def rechercher_images(requete: str) -> str:
     """Cherche parmi les FIGURES des documents (photos, schémas) : emplacement d'une pièce,
     d'un voyant, d'un bouchon, aspect d'un composant. Renvoie la légende et une description de chaque figure."""
-    resultats = rechercher(requete, k=3, type_="image", fichier=_fichier_actif,
-                           utilisateur=_utilisateur_actif, marque=_marque_active)
+    resultats = rechercher(requete, k=3, type_="image", **_filtres())
     texte = _formater(resultats)
     # Complément CLIP : figures proches de la requête dans l'espace image/texte
     try:
         from images import rechercher_images_clip
-        vues = {s["image_path"] for s in _sources}
-        for noeud, score in rechercher_images_clip(requete, k=2, utilisateur=_utilisateur_actif, fichier=_fichier_actif,
-                                                    marque=_marque_active):
+        vues = {s["image_path"] for s in sources_trouvees()}
+        for noeud, score in rechercher_images_clip(requete, k=2, **_filtres()):
             m = noeud.metadata
             if m.get("image_path") in vues:
                 continue
-            _sources.append({"fichier": m["fichier"], "page": m["page"], "type": "image (CLIP)",
+            sources_trouvees().append({"fichier": m["fichier"], "page": m["page"], "type": "image (CLIP)",
                              "document": m["document"], "version": m["version"],
                              "score": round(score or 0, 3), "image_path": m.get("image_path"),
                              "extrait": m.get("legende", "")})
@@ -183,10 +187,9 @@ MESSAGE_RELANCE = ("Tu n'as consulté aucun outil. Cherche d'abord dans la docum
 
 
 def preparer_recherche(question, fichier=None, utilisateur=None):
-    """Avant chaque question : vide les sources, note qui la pose et limite (ou non) la recherche à un fichier."""
-    global _fichier_actif, _utilisateur_actif, _marque_active
-    _sources.clear()
-    _fichier_actif, _utilisateur_actif, _marque_active = fichier, utilisateur, marque_citee(question)
+    """Avant chaque question : liste de sources neuve, note qui la pose et limite (ou non) la recherche à un fichier."""
+    _question_en_cours.set({"filtres": {"utilisateur": utilisateur, "fichier": fichier, "marque": marque_citee(question)},
+                            "sources": []})
 
 
 MESSAGE_PANNE = ("La documentation est momentanément inaccessible (base de données arrêtée ?). "
@@ -210,7 +213,7 @@ def resumer_tour(question, messages):
     recherches = [m for m in messages[debut + 1:] if isinstance(m, ToolMessage)]
     panne = bool(recherches) and all(m.status == "error" for m in recherches)
     return {"question": question, "reponse": MESSAGE_PANNE if panne else messages[-1].content,
-            "etapes": etapes, "sources": list(_sources)}
+            "etapes": etapes, "sources": list(sources_trouvees())}
 
 
 def repondre_agent(question, fil="demo", fichier=None, utilisateur=None):

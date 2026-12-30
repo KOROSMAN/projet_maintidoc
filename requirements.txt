@@ -29,8 +29,15 @@ langchain-mcp-adapters    # outils MCP utilisables par un agent LangChain
 # Configuration
 python-dotenv             # lit les secrets dans le fichier .env
 
+# API
+fastapi
+uvicorn
+python-multipart          # envoi de fichiers et formulaire de connexion
+argon2-cffi               # empreintes des mots de passe
+
 # Interface
 streamlit
+httpx                     # appels à l'API
 
 # Notebooks
 jupyter

@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from agent import MESSAGE_REFUS, garde_fou_securite
 from approbation import signer
-from client_mcp import _texte, client
+from client_mcp import _texte, client_pour
 from config import MODELE_LLM, OLLAMA_URL
 from parc import IDENTIFIANT, ecrire_identifiants
 
@@ -49,10 +49,12 @@ llm = ChatOllama(model=MODELE_LLM, base_url=OLLAMA_URL, temperature=0)
 class EtatMaintenance(TypedDict):
     """Ce que l'orchestrateur et les agents se transmettent."""
     messages: Annotated[list[AnyMessage], add_messages]
+    utilisateur: str | None           # personne connectée ; ses droits sont appliqués par le serveur MCP
     chemin_image: str                 # photo jointe (chemin sur la machine du serveur MCP), "" sinon
     categorie: str | None             # "documentation", "historique" ou "tickets"
     agent: str | None                 # agent choisi par l'orchestrateur
     etapes: list[dict]                # ce qui s'est passé, pour l'affichage
+    sources: list[dict]               # passages cités par l'agent documentaire
     brouillon: dict | None            # ticket rédigé mais pas créé, qui attend une approbation
     reponse_finale: str | None        # dès qu'elle existe, le graphe s'arrête
 
@@ -99,6 +101,11 @@ classifieur = llm.with_structured_output(Classification).with_fallbacks(
     [ChatOllama(model=MODELE_LLM, base_url=OLLAMA_URL, temperature=0.4).with_structured_output(Classification)])
 
 
+# Cette règle-là n'a pas besoin du LLM : dans les tests, il classait parfois « Crée un ticket pour COMP-01 :
+# le séchoir fait du bruit » en documentation, à cause du symptôme
+MOT_TICKET = re.compile(r"\btickets?\b|\bdemandes? d['’]intervention\b", re.IGNORECASE)
+
+
 def _derniere_question(etat):
     return next(m.content for m in reversed(etat["messages"]) if isinstance(m, HumanMessage))
 
@@ -111,17 +118,20 @@ def orchestrateur(etat):
     # Nouvelle question : même garde-fou que les autres modes, avant tout appel au LLM
     if garde_fou_securite.before_agent(etat, None):
         return {"messages": [AIMessage(MESSAGE_REFUS, name="orchestrateur")], "categorie": None, "agent": None,
-                "brouillon": None,
+                "brouillon": None, "sources": [],
                 "etapes": [{"orchestrateur": "demande refusée par le garde-fou"}],
                 "reponse_finale": MESSAGE_REFUS}
 
+    question = _derniere_question(etat)
     try:
-        choix = classifieur.invoke([SystemMessage(CONSIGNE_ORCHESTRATEUR), HumanMessage(_derniere_question(etat))])
+        choix = (Classification(justification="La demande parle d'un ticket.", categorie="tickets")
+                 if MOT_TICKET.search(question) else
+                 classifieur.invoke([SystemMessage(CONSIGNE_ORCHESTRATEUR), HumanMessage(question)]))
     except Exception:                          # les deux essais ont échoué
         choix = Classification(justification="Classement impossible : documentation par défaut.",
                                categorie="documentation")
     agent = AGENTS[choix.categorie]
-    return {"categorie": choix.categorie, "agent": agent, "brouillon": None, "reponse_finale": None,
+    return {"categorie": choix.categorie, "agent": agent, "brouillon": None, "sources": [], "reponse_finale": None,
             "etapes": [{"orchestrateur": agent, "justification": choix.justification}]}
 
 
@@ -152,8 +162,8 @@ def _erreur_outil(message):
     return re.sub(r"^Error executing tool \w+: ", "", _texte(message))
 
 
-async def _outil_mcp(nom):
-    return next(o for o in await client.get_tools() if o.name == nom)
+async def _outil_mcp(nom, utilisateur):
+    return next(o for o in await client_pour(utilisateur).get_tools() if o.name == nom)
 
 
 async def agent_documentaire(etat):
@@ -165,9 +175,9 @@ async def agent_documentaire(etat):
         request.tool_call["args"]["chemin_image"] = photo
         return await handler(request)
 
-    messages = []
+    messages, sources = [], []
     try:
-        outil = await _outil_mcp("rag_maintidoc")
+        outil = await _outil_mcp("rag_maintidoc", etat.get("utilisateur"))
         # La réponse du serveur est déjà rédigée et sourcée : on la transmet telle quelle,
         # sans qu'un deuxième LLM la réécrive et perde une page au passage.
         outil.return_direct = True
@@ -178,11 +188,12 @@ async def agent_documentaire(etat):
             appel = {"name": outil.name, "args": {"question": question, "chemin_image": photo},
                      "id": "appel_impose", "type": "tool_call"}
             messages = [AIMessage("", tool_calls=[appel]), await outil.ainvoke(appel)]
-        reponse = _texte(messages[-1])
+        reponse = _erreur_outil(messages[-1])
+        sources = ((messages[-1].artifact or {}).get("structured_content") or {}).get("sources", [])
     except Exception as erreur:
         journal.warning("agent_documentaire : %r", erreur)      # la vraie cause, pour l'administrateur
         reponse = MESSAGE_INACCESSIBLE
-    return _rendre_la_main(etat, "agent_documentaire", messages, reponse)
+    return {**_rendre_la_main(etat, "agent_documentaire", messages, reponse), "sources": sources}
 
 
 # ---------------------------------------------------------------- 4. Agent historique (via MCP, lecture seule)
@@ -234,7 +245,7 @@ async def agent_historique(etat):
     if MACHINE_NON_NOMMEE.search(question) and not citees:
         return _rendre_la_main(etat, nom, [], "De quelle machine s'agit-il ? Donnez son identifiant (ex. TOUR-01).")
     try:
-        outil = await _outil_mcp("get_equipment_history")
+        outil = await _outil_mcp("get_equipment_history", etat.get("utilisateur"))
         outil.return_direct = True                       # le LLM choisit l'appel, il ne rédige pas la réponse
         agent = create_agent(llm, tools=[outil], system_prompt=CONSIGNE_HISTORIQUE)
         messages = (await agent.ainvoke({"messages": [HumanMessage(question)]}))["messages"]
@@ -273,10 +284,10 @@ CONSIGNE_TICKETS = """Tu prépares des tickets de maintenance à partir de la de
 Pour le titre, résume uniquement ce qui est écrit : n'ajoute ni cause, ni solution, ni pièce."""
 
 
-async def _appeler_mcp(nom, arguments):
+async def _appeler_mcp(nom, arguments, utilisateur=None):
     """Appelle un outil MCP depuis le code (sans LLM) et renvoie ses résultats décodés.
     Lève ToolException si l'outil refuse : machine inconnue, jeton invalide, base arrêtée..."""
-    outil = await _outil_mcp(nom)
+    outil = await _outil_mcp(nom, utilisateur)
     resultat = await outil.ainvoke({"name": nom, "args": arguments, "id": nom, "type": "tool_call"})
     if resultat.status == "error":
         raise ToolException(_erreur_outil(resultat))
@@ -286,6 +297,13 @@ async def _appeler_mcp(nom, arguments):
 def _liste_tickets(lignes):
     return "\n".join(f"- n° {t['id']} · {t['equipment_id']} · {t['title']} · approuvé par {t['approved_by']} "
                      f"le {t['created_at']}" for t in lignes)
+
+
+def _nettoyer_titre(texte):
+    """Retire l'identifiant de la machine et ce qui reste autour (« Fuite sur TOUR-02 » -> « Fuite »)."""
+    texte = re.sub(r"[\s:,-]*\b(sur|pour|du|de|le|la)?[\s:,-]*$", "", IDENTIFIANT.sub("", texte)).lstrip(" :-,")
+    texte = " ".join(texte.split())
+    return (texte[:1].upper() + texte[1:])[:120]
 
 
 async def agent_tickets(etat):
@@ -304,7 +322,7 @@ async def agent_tickets(etat):
     arguments = {"equipment_id": citees[0] if len(citees) == 1 else "TOUTES"}
     appel = AIMessage("", tool_calls=[{"name": "get_open_tickets", "args": arguments, "id": "1", "type": "tool_call"}])
     try:
-        existants = await _appeler_mcp("get_open_tickets", arguments)
+        existants = await _appeler_mcp("get_open_tickets", arguments, etat.get("utilisateur"))
     except ToolException as erreur:
         return _rendre_la_main(etat, nom, [appel], f"Demande impossible. {erreur}")
     except Exception:
@@ -313,8 +331,8 @@ async def agent_tickets(etat):
         return _rendre_la_main(etat, nom, [appel], _liste_tickets(existants) or "Aucun ticket ouvert.")
 
     # Rien n'est encore créé : le brouillon reste dans l'état du graphe, en attente d'une approbation
-    titre = re.sub(r"[\s:,-]*\b(sur|pour|du|de|le|la)?[\s:,-]*$", "", IDENTIFIANT.sub("", demande.titre or question.split(":")[-1])).lstrip(" :-,")
-    titre = (titre[:1].upper() + titre[1:])[:120] or "Demande d'intervention"
+    # Titre du LLM ; s'il n'a recopié que la machine, on prend le texte écrit après les deux-points
+    titre = _nettoyer_titre(demande.titre) or _nettoyer_titre(question.partition(":")[2]) or "Demande d'intervention"
     brouillon = {"id": str(uuid.uuid4()), "equipment_id": citees[0], "title": titre, "description": question[:2000],
                  "deja_ouverts": _liste_tickets(existants)}
     return {"brouillon": brouillon, "etapes": etat["etapes"] + [
@@ -334,7 +352,8 @@ async def validation_humaine(etat):
         contenu = {c: brouillon[c] for c in ("equipment_id", "title", "description")}
         try:
             # Le jeton lie cette personne à ce contenu exact. Il n'est ni montré au LLM, ni gardé dans l'état.
-            ticket = (await _appeler_mcp("create_ticket", {**contenu, "approval_token": signer(brouillon, utilisateur)}))[0]
+            jeton = signer(brouillon, utilisateur)
+            ticket = (await _appeler_mcp("create_ticket", {**contenu, "approval_token": jeton}, utilisateur))[0]
         except (PermissionError, ToolException) as erreur:
             return _approbation_echouee(etat, reponse, str(erreur))
         except Exception:
@@ -397,14 +416,15 @@ def _resumer(etat, fil):
         if brouillon.get("erreur"):
             reponse = f"⚠️ {brouillon['erreur']}\n\n{reponse}"
     return {"reponse": reponse, "categorie": etat["categorie"], "agent": etat["agent"],
-            "etapes": etat["etapes"], "brouillon": brouillon, "fil": fil}
+            "etapes": etat["etapes"], "sources": etat.get("sources") or [], "brouillon": brouillon, "fil": fil}
 
 
-async def traiter_demande(question, chemin_image="", fil=None):
-    """Pose une question au système. Renvoie la réponse, l'agent choisi, les étapes et, si le graphe
+async def traiter_demande(question, chemin_image="", fil=None, utilisateur=None):
+    """Pose une question au système, au nom d'une personne connectée. Renvoie la réponse, l'agent choisi, les étapes et, si le graphe
     est en pause, le brouillon à approuver (avec le fil à redonner à decider)."""
     fil = fil or str(uuid.uuid4())
-    etat = await graphe_memoire.ainvoke({"messages": [HumanMessage(question)], "chemin_image": chemin_image},
+    etat = await graphe_memoire.ainvoke({"messages": [HumanMessage(question)], "chemin_image": chemin_image,
+                                         "utilisateur": utilisateur},
                                         config={"configurable": {"thread_id": fil}})
     return {"question": question, **_resumer(etat, fil)}
 
@@ -419,6 +439,11 @@ async def decider(fil, decision, utilisateur):
         raise ValueError("Aucun brouillon n'attend de décision dans cette conversation.")
     etat = await graphe_memoire.ainvoke(Command(resume={"decision": decision, "utilisateur": utilisateur}), config=config)
     return _resumer(etat, fil)
+
+
+async def oublier(fil):
+    """Efface l'état d'une demande terminée, pour ne pas remplir la mémoire."""
+    await graphe_memoire.checkpointer.adelete_thread(fil)
 
 
 if __name__ == "__main__":

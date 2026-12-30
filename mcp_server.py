@@ -10,6 +10,9 @@ Outils :
   get_open_tickets         -> les tickets ouverts d'une machine
   create_ticket            -> crée un ticket, SEULEMENT avec le jeton signé d'une approbation humaine
 
+Droits : l'application joint l'identité signée de la personne connectée (en-tête HTTP, voir approbation.py).
+Sans elle (n8n, Inspector), seuls les documents généraux sont lus.
+
 Lancement (depuis la racine du projet) :   python mcp_server.py
 Adresse :                                  http://127.0.0.1:24001/mcp
 """
@@ -18,44 +21,54 @@ import uuid
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import CallToolResult, TextContent
 
 import parc
 import tickets
 from agent import repondre_agent
-from config import MCP_HOTE, MCP_PORT
-from images import decrire_image
+from approbation import ENTETE_IDENTITE, verifier_identite
+from config import DOSSIER_PHOTOS, MCP_HOTE, MCP_PORT
+from images import question_avec_photo
 from rag import rechercher
 
 mcp = FastMCP("maintidoc", host=MCP_HOTE, port=MCP_PORT)
 
 EXTENSIONS_IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
-# agent.py garde les sources de la question en cours dans une variable partagée :
-# on traite donc une seule question à la fois.
-_verrou = asyncio.Lock()
 
 
-def _passages(requete, nombre):
+def _demandeur():
+    """Personne qui fait la demande, prouvée par l'en-tête signé. Sans en-tête : None.
+    Un en-tête faux ou expiré est refusé, il n'est pas traité comme une demande anonyme."""
+    jeton = mcp.get_context().request_context.request.headers.get(ENTETE_IDENTITE)
+    return verifier_identite(jeton) if jeton else None
+
+
+def _passages(requete, nombre, utilisateur):
     """Passages trouvés dans Qdrant, prêts à être envoyés en JSON."""
     return [{"fichier": r.metadata["fichier"], "page": r.metadata["page"], "type": r.metadata["type"],
              "document": r.metadata["document"], "version": r.metadata["version"],
              "score": round(r.score or 0, 3), "texte": r.text.replace("<br>", " ")}
-            for r in rechercher(requete, k=nombre)]
+            for r in rechercher(requete, k=nombre, utilisateur=utilisateur)]
 
 
-def _repondre(question, chemin_image):
-    """Réponse de l'agent, suivie des pages consultées."""
+def _repondre(question, chemin_image, utilisateur):
+    """Réponse de l'agent, suivie des pages consultées. Les sources détaillées sont jointes à part,
+    pour l'application : le texte, lui, reste lisible par n'importe quel client MCP."""
     if chemin_image:
-        chemin = Path(chemin_image)
-        if chemin.suffix.lower() not in EXTENSIONS_IMAGES or not chemin.is_file():
-            return f"Photo introuvable ou format non accepté : {chemin_image}"
-        question += f"\n\nDescription de la photo jointe : {decrire_image(chemin)}"
+        # Seul le dossier des photos est lisible : un client ne peut pas faire ouvrir un autre fichier du PC
+        chemin = Path(chemin_image).resolve()
+        if (chemin.suffix.lower() not in EXTENSIONS_IMAGES or not chemin.is_relative_to(DOSSIER_PHOTOS.resolve())
+                or not chemin.is_file()):
+            raise ValueError("Photo introuvable ou format non accepté.")
+        question = question_avec_photo(question, chemin)
 
     # Un fil neuf à chaque appel : deux clients ne partagent pas leur conversation
-    resultat = repondre_agent(question, fil=str(uuid.uuid4()))
-    pages = sorted({(s["fichier"], s["page"]) for s in resultat["sources"]})
-    if not pages:
-        return resultat["reponse"]
-    return resultat["reponse"] + "\n\nPages consultées : " + ", ".join(f"{f} p. {p}" for f, p in pages)
+    resultat = repondre_agent(question, fil=str(uuid.uuid4()), utilisateur=utilisateur)
+    texte, sources = resultat["reponse"], resultat["sources"]
+    if sources:
+        pages = sorted({(s["fichier"], s["page"]) for s in sources})
+        texte += "\n\nPages consultées : " + ", ".join(f"{f} p. {p}" for f, p in pages)
+    return CallToolResult(content=[TextContent(type="text", text=texte)], structuredContent={"sources": sources})
 
 
 def _identifiant(texte):
@@ -70,18 +83,17 @@ async def rechercher_documentation(requete: str, nombre: int = 4) -> list[dict]:
     """Cherche dans la documentation technique indexée et renvoie les passages bruts
     (texte, tableaux, descriptions d'images) avec leur fichier, leur page et leur score.
     Deux familles de machines : tours et compresseurs d'air. Documents en anglais : des mots-clés
-    en anglais marchent mieux. Seuls les documents généraux sont accessibles ici.
+    en anglais marchent mieux.
     `nombre` : nombre de passages, de 1 à 10."""
-    return await asyncio.to_thread(_passages, requete, max(1, min(nombre, 10)))
+    return await asyncio.to_thread(_passages, requete, max(1, min(nombre, 10)), _demandeur())
 
 
 @mcp.tool()
-async def rag_maintidoc(question: str, chemin_image: str = "") -> str:
+async def rag_maintidoc(question: str, chemin_image: str = "") -> CallToolResult:
     """Répond à une question de maintenance à partir de la documentation technique,
     avec une réponse rédigée qui cite le fichier et la page.
-    `chemin_image` (optionnel) : chemin, sur la machine du serveur, d'une photo à décrire."""
-    async with _verrou:
-        return await asyncio.to_thread(_repondre, question, chemin_image)
+    `chemin_image` (optionnel) : chemin d'une photo déposée dans data/uploads/photos, sur la machine du serveur."""
+    return await asyncio.to_thread(_repondre, question, chemin_image, _demandeur())
 
 
 @mcp.tool()
