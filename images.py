@@ -8,11 +8,14 @@
    -> on peut chercher une image directement avec une phrase ("réservoir d'huile").
    Les vecteurs sont rangés dans une collection séparée (maintidoc_clip).
 """
+import io
 import json
 import logging
+import time
 from functools import lru_cache
 from pathlib import Path
 
+import httpx
 import ollama
 from llama_index.core.schema import TextNode
 from llama_index.core.vector_stores import VectorStoreQuery
@@ -24,28 +27,52 @@ from extraction import extraire_images
 from indexation import (CLES_HORS_EMBEDDING, filtres, indexer_noeuds, supprimer_fichier,
                         vector_store)
 
-CONSIGNE_DESCRIPTION = """Tu es un technicien de maintenance. Cette image provient d'un manuel de maintenance.
-Légende de l'image : "{legende}"
-Décris précisément ce qu'on voit, en français, en 3 à 5 phrases :
-- les composants et pièces visibles,
-- les textes et étiquettes lisibles sur l'image,
-- à quoi sert l'image pour un technicien (où se trouve quoi, quelle opération).
-Ne mentionne que ce qui est visible. N'invente rien."""
+CONSIGNE_DESCRIPTION = """Tu es un technicien de maintenance. Cette image vient du document "{document}" (sujet : {sujet}).
+Légende : "{legende}"
+Textes lus sur l'image : "{textes_lus}"
+Texte voisin dans la page : "{contexte}"
+Décris en français, en une ou deux phrases courtes, ce que montre l'image.
+Appuie-toi d'abord sur la légende et les textes lus. Ne nomme pas une pièce si tu n'en es pas sûr. N'invente rien."""
 
 
 # ---------------------------------------------------------------- 1. Descriptions
 
-def decrire_image(chemin_image, legende=""):
-    """Demande au modèle de vision de décrire une image."""
-    client = ollama.Client(host=OLLAMA_URL)
+def _reduite(chemin_image, cote=800):
+    """Image en JPEG de 800 pixels au plus : trois fois plus rapide, et les petits textes sont déjà lus par OCR."""
+    from PIL import Image
+    image = Image.open(chemin_image).convert("RGB")
+    image.thumbnail((cote, cote))
+    tampon = io.BytesIO()
+    image.save(tampon, "JPEG", quality=90)
+    return tampon.getvalue()
+
+
+def decrire_image(chemin_image, legende="", textes_lus="", contexte="", fichier=""):
+    """Demande au modèle de vision de décrire une image, avec ce qu'on sait déjà d'elle."""
+    doc = etiquettes(fichier)
+    consigne = CONSIGNE_DESCRIPTION.format(document=doc["document"] or "inconnu", sujet=doc["famille"],
+                                           legende=legende or "aucune", textes_lus=textes_lus or "aucun",
+                                           contexte=contexte or "aucun")
+    client = ollama.Client(host=OLLAMA_URL, timeout=180)      # si la carte graphique tombe en panne, on n'attend pas sans fin
     reponse = client.chat(
         model=MODELE_VISION,
-        messages=[{"role": "user",
-                   "content": CONSIGNE_DESCRIPTION.format(legende=legende or "aucune"),
-                   "images": [str(chemin_image)]}],
-        options={"temperature": 0},   # réponse stable : même image -> même description
+        messages=[{"role": "user", "content": consigne, "images": [_reduite(chemin_image)]}],
+        # température 0 : même image -> même description. repeat_penalty : ce petit modèle peut répéter un mot en boucle
+        options={"temperature": 0, "num_predict": 120, "repeat_penalty": 1.3},
     )
     return reponse["message"]["content"].strip()
+
+
+def _decrire_ou_passer(*arguments):
+    """Une figure que le modèle n'arrive pas à décrire ne doit pas arrêter l'indexation de tout un document :
+    deux essais, puis None (il reste sa légende, ses textes et son vecteur CLIP)."""
+    for _ in range(2):
+        try:
+            return decrire_image(*arguments)
+        except (ollama.ResponseError, httpx.TimeoutException) as erreur:
+            logging.warning("Description impossible : %s (%s)", arguments[0], str(erreur)[:100])
+            time.sleep(5)                               # le temps qu'Ollama redémarre son moteur
+    return None
 
 
 def question_avec_photo(question, chemin_image):
@@ -55,7 +82,7 @@ def question_avec_photo(question, chemin_image):
 
 def decrire_images(images, nom_pdf, afficher=print, decrire=True):
     """Décrit toutes les images, avec un cache JSON : une image déjà décrite n'est pas
-    redécrite (le modèle de vision est lent, ~20-60 s par image sur processeur)."""
+    redécrite (1 à 3 s par image sur carte graphique, 20 à 60 s sur processeur)."""
     fichier_cache = DOSSIER_DATA / "cache" / f"descriptions_{Path(nom_pdf).stem}.json"
     fichier_cache.parent.mkdir(parents=True, exist_ok=True)
     cache = json.loads(fichier_cache.read_text(encoding="utf-8")) if fichier_cache.exists() else {}
@@ -67,7 +94,13 @@ def decrire_images(images, nom_pdf, afficher=print, decrire=True):
             continue
         if cle not in cache:
             afficher(f"[{numero}/{len(images)}] description de {cle} ...")
-            cache[cle] = decrire_image(image.image_path, image.metadata.get("legende", ""))
+            m = image.metadata
+            description = _decrire_ou_passer(image.image_path, m.get("legende", ""), m.get("etiquettes", ""),
+                                             m.get("contexte", ""), m["fichier"])
+            if description is None:                     # pas mise en cache : elle sera retentée la prochaine fois
+                m["description"] = ""
+                continue
+            cache[cle] = description
             fichier_cache.write_text(json.dumps(cache, ensure_ascii=False, indent=2),
                                      encoding="utf-8")
         image.metadata["description"] = cache[cle]
@@ -75,13 +108,15 @@ def decrire_images(images, nom_pdf, afficher=print, decrire=True):
 
 
 def noeuds_descriptions(images):
-    """Un TextNode par image : légende + description, prêts pour bge-m3."""
+    """Un TextNode par image, prêt pour bge-m3 : légende, textes lus dans la figure, texte voisin et description.
+    La description vient d'un petit modèle de vision, qui se trompe parfois de pièce : elle est placée en dernier
+    et signalée comme automatique, pour qu'on ne la confonde pas avec le texte du constructeur."""
     noeuds = []
     for image in images:
         m = image.metadata
-        legende = (m.get("legende") or "aucune").rstrip(".")
-        texte = (f"Image page {m['page']}. Légende : {legende}.\n"
-                 f"Description : {m.get('description', '')}")
+        parties = [("Légende", m.get("legende")), ("Écrit sur la figure", m.get("etiquettes")),
+                   ("Texte voisin", m.get("contexte")), ("Description automatique", m.get("description"))]
+        texte = f"Figure de la page {m['page']}.\n" + "\n".join(f"{nom} : {valeur}" for nom, valeur in parties if valeur)
         noeud = TextNode(text=texte, metadata={k: m[k] for k in
                                                ("fichier", "page", "type", "legende", "image_path")}
                          | etiquettes(m["fichier"]))
@@ -115,8 +150,11 @@ def modele_clip_texte():
 
 def vecteurs_clip_images(chemins):
     from PIL import Image
-    images_pil = [Image.open(c).convert("RGB") for c in chemins]
-    return modele_clip_image().encode(images_pil, normalize_embeddings=True).tolist()
+    vecteurs = []
+    for debut in range(0, len(chemins), 16):          # par paquets, pour ne pas ouvrir 150 images d'un coup
+        images_pil = [Image.open(c).convert("RGB") for c in chemins[debut:debut + 16]]
+        vecteurs += modele_clip_image().encode(images_pil, normalize_embeddings=True, show_progress_bar=False).tolist()
+    return vecteurs
 
 
 def vecteur_clip_texte(texte):
@@ -124,28 +162,32 @@ def vecteur_clip_texte(texte):
 
 
 def indexer_clip(images):
-    """Range les vecteurs CLIP des images dans la collection maintidoc_clip."""
+    """Range les vecteurs CLIP des images dans la collection maintidoc_clip, avec le même texte que
+    dans l'autre collection : la fusion et le reranker en ont besoin."""
     if not images:
         return
     vecteurs = vecteurs_clip_images([img.image_path for img in images])
-    noeuds = []
-    for image, vecteur in zip(images, vecteurs):
-        m = image.metadata
-        noeuds.append(TextNode(
-            text=m.get("legende") or f"Image page {m['page']}",
-            metadata={k: m[k] for k in ("fichier", "page", "type", "legende", "image_path")} | etiquettes(m["fichier"]),
-            embedding=vecteur,           # vecteur déjà calculé par CLIP
-        ))
+    noeuds = noeuds_descriptions(images)
+    for noeud, vecteur in zip(noeuds, vecteurs):
+        noeud.embedding = vecteur            # vecteur déjà calculé par CLIP
     vector_store(COLLECTION_CLIP, DIMENSION_CLIP).add(noeuds)
 
 
-def rechercher_images_clip(question, k=3, utilisateur=None, fichier=None, marque=None):
-    """Cherche les images les plus proches d'une phrase, directement avec CLIP,
-    parmi celles que l'utilisateur a le droit de voir."""
+def _chercher_clip(vecteur, k, criteres):
     store = vector_store(COLLECTION_CLIP, DIMENSION_CLIP)
-    resultat = store.query(VectorStoreQuery(query_embedding=vecteur_clip_texte(question),
-                                            similarity_top_k=k, filters=filtres(utilisateur, fichier=fichier, marque=marque)))
+    resultat = store.query(VectorStoreQuery(query_embedding=vecteur, similarity_top_k=k, filters=filtres(**criteres)))
     return list(zip(resultat.nodes, resultat.similarities))
+
+
+def rechercher_images_clip(question, k=3, **criteres):
+    """Cherche les images les plus proches d'une phrase, directement avec CLIP,
+    parmi celles que l'utilisateur a le droit de voir (critères : ceux de indexation.filtres)."""
+    return _chercher_clip(vecteur_clip_texte(question), k, criteres)
+
+
+def figures_ressemblantes(chemin_photo, k=3, **criteres):
+    """Figures du corpus qui ressemblent à une photo : CLIP compare directement les deux images."""
+    return _chercher_clip(vecteurs_clip_images([chemin_photo])[0], k, criteres)
 
 
 # ---------------------------------------------------------------- Pipeline
@@ -158,7 +200,8 @@ def indexer_images(chemin_pdf, pages=None, afficher=print, decrire=True):
     decrire_images(images, nom, afficher, decrire)
 
     supprimer_fichier(nom, types=["image"])          # descriptions (collection texte)
-    indexer_noeuds(noeuds_descriptions(images))
+    if images:
+        indexer_noeuds(noeuds_descriptions(images))
     supprimer_fichier(nom, collection=COLLECTION_CLIP)          # vecteurs CLIP
     indexer_clip(images)
     return images

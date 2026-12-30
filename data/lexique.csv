@@ -1,0 +1,46 @@
+francais,anglais,piece
+contre-pointe|contre-poupée|poupée mobile,tailstock,oui
+poupée,headstock,oui
+tablier,apron,oui
+boîte de vitesses|boîte norton|boîte des avances|boîte d'avances,gearbox,oui
+broche,spindle,oui
+mandrin,chuck,oui
+vis-mère|vis mère,lead screw,oui
+chariot transversal,cross slide,oui
+chariot supérieur|chariot porte-outil,compound rest,oui
+traînard|chariot longitudinal,carriage,oui
+glissière|glissières,ways,oui
+banc du tour|banc,bed,oui
+lardon,gib,oui
+lunette,steady rest,oui
+porte-outil|tourelle,tool post,oui
+courroie|courroies,belt,oui
+poulie|poulies,pulley,oui
+engrenage|engrenages,gear,oui
+pompe à huile,oil pump,oui
+voyant d'huile|voyant du niveau d'huile|viseur d'huile,oil sight glass,oui
+bouchon de vidange,drain plug,oui
+bouchon de remplissage,fill plug,oui
+filtre d'aspiration|filtre à air,intake filter,oui
+soupape de sécurité|soupape de sûreté,safety relief valve,oui
+soupape|soupapes|clapet|clapets,valve,oui
+réservoir d'air,air receiver,oui
+sécheur|séchoir,air dryer,oui
+purgeur|purgeurs,condensate drain,oui
+refroidisseur,aftercooler,oui
+manomètre,pressure gauge,oui
+moteur,motor,oui
+frein,brake,oui
+armoire électrique|coffret électrique,electrical box,oui
+fusible|fusibles,fuse,oui
+carter|carters|protecteur|protecteurs,guard,oui
+roulement|roulements,bearing,oui
+joint|joints,seal,oui
+vidange,oil change,non
+graissage|lubrification,lubrication,non
+consigner|consignation,lockout tagout,non
+jeu,backlash,non
+filetage|fileter,threading,non
+condensat|condensats,condensate,non
+fuite|fuites,leak,non
+nettoyer avec de l'air comprimé|soufflette,compressed air used for cleaning,non

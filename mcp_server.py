@@ -5,7 +5,7 @@ l'Inspector peuvent les découvrir et les appeler sans connaître notre code.
 
 Outils :
   rechercher_documentation -> les passages BRUTS du manuel (fichier, page), sans LLM
-  rag_maintidoc            -> la RÉPONSE sourcée de l'agent MaintiDoc, avec une photo en option
+  rag_maintidoc            -> la RÉPONSE sourcée du RAG multimodal, avec une photo en option
   get_equipment_history    -> la fiche d'une machine et ses interventions passées
   get_open_tickets         -> les tickets ouverts d'une machine
   create_ticket            -> crée un ticket, SEULEMENT avec le jeton signé d'une approbation humaine
@@ -17,19 +17,20 @@ Lancement (depuis la racine du projet) :   python mcp_server.py
 Adresse :                                  http://127.0.0.1:24001/mcp
 """
 import asyncio
-import uuid
 from pathlib import Path
+
+from langchain_core.messages import HumanMessage
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import CallToolResult, TextContent
 
 import parc
 import tickets
-from agent import repondre_agent
+from agent import MESSAGE_REFUS, garde_fou_securite
 from approbation import ENTETE_IDENTITE, verifier_identite
 from config import DOSSIER_PHOTOS, MCP_HOTE, MCP_PORT
-from images import question_avec_photo
-from rag import rechercher
+from rag import repondre
+from recherche import rechercher
 
 mcp = FastMCP("maintidoc", host=MCP_HOTE, port=MCP_PORT)
 
@@ -52,23 +53,29 @@ def _passages(requete, nombre, utilisateur):
 
 
 def _repondre(question, chemin_image, utilisateur):
-    """Réponse de l'agent, suivie des pages consultées. Les sources détaillées sont jointes à part,
-    pour l'application : le texte, lui, reste lisible par n'importe quel client MCP."""
+    """Réponse sourcée. Le texte est lisible par n'importe quel client MCP ; les champs détaillés
+    (sources, incertitude, question à poser...) sont joints à part, pour l'application."""
+    if garde_fou_securite.before_agent({"messages": [HumanMessage(question)]}, None):
+        return CallToolResult(content=[TextContent(type="text", text=MESSAGE_REFUS)], structuredContent={"sources": []})
+    chemin = None
     if chemin_image:
         # Seul le dossier des photos est lisible : un client ne peut pas faire ouvrir un autre fichier du PC
         chemin = Path(chemin_image).resolve()
         if (chemin.suffix.lower() not in EXTENSIONS_IMAGES or not chemin.is_relative_to(DOSSIER_PHOTOS.resolve())
                 or not chemin.is_file()):
             raise ValueError("Photo introuvable ou format non accepté.")
-        question = question_avec_photo(question, chemin)
 
-    # Un fil neuf à chaque appel : deux clients ne partagent pas leur conversation
-    resultat = repondre_agent(question, fil=str(uuid.uuid4()), utilisateur=utilisateur)
-    texte, sources = resultat["reponse"], resultat["sources"]
-    if sources:
-        pages = sorted({(s["fichier"], s["page"]) for s in sources})
-        texte += "\n\nPages consultées : " + ", ".join(f"{f} p. {p}" for f, p in pages)
-    return CallToolResult(content=[TextContent(type="text", text=texte)], structuredContent={"sources": sources})
+    r = repondre(question, utilisateur=utilisateur, photo=chemin)
+    parties = [r["reponse"]]
+    if r["citations"]:
+        parties.append("Sources : " + ", ".join(f"[{s['numero']}] {s['fichier']} p. {s['page']}"
+                                                for s in r["sources"] if s["numero"] in r["citations"]))
+    if r["incertitude"] != "faible" and r["a_verifier"]:
+        parties.append(f"⚠️ Incertitude {r['incertitude']}. {r['a_verifier']}")
+    if r["clarification"]:
+        parties.append(f"❓ {r['clarification']}")
+    details = {c: r[c] for c in ("reponse", "sources", "citations", "incertitude", "a_verifier", "clarification")}
+    return CallToolResult(content=[TextContent(type="text", text="\n\n".join(parties))], structuredContent=details)
 
 
 def _identifiant(texte):

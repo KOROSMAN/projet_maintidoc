@@ -149,8 +149,15 @@ def figure(chemin, identifiant):
     return appeler("GET", chemin).content
 
 
+INCERTITUDE = {"faible": "🟢 Incertitude faible", "moyenne": "🟡 Incertitude moyenne", "forte": "🔴 Incertitude forte"}
+
+
 def afficher_details(r):
-    """Étapes, sources et figures."""
+    """Incertitude, question à préciser, étapes, sources et figures."""
+    if r.get("incertitude"):
+        st.caption(INCERTITUDE[r["incertitude"]] + (f" — {r['a_verifier']}" if r["a_verifier"] else ""))
+    if r.get("clarification"):
+        st.info(f"❓ {r['clarification']}")
     if r.get("etapes"):
         with st.expander("🧠 Étapes"):
             for e in r["etapes"]:
@@ -162,10 +169,13 @@ def afficher_details(r):
     if sources:
         with st.expander(f"📚 Sources ({len(sources)})"):
             for s in sources:
-                st.markdown(f"**{s['document']}, page {s['page']}** ({s['type']}, version {s['version']}, "
+                numero = f"[{s['numero']}] ✔ " if s["numero"] in r["citations"] else ""        # ✔ : citée dans la réponse
+                st.markdown(f"{numero}**{s['document']}, page {s['page']}** ({s['type']}, version {s['version']}, "
                             f"score {s['score']})")
                 st.caption(f"{s['fichier']} — {s['extrait']}")
-        vues = {s["image"]: f"page {s['page']}" for s in sources if s["image"]}      # sans doublon
+        # Figures sans doublon : celles que la réponse cite d'abord
+        ordre = sorted(sources, key=lambda s: s["numero"] not in r["citations"])
+        vues = {s["image"]: f"page {s['page']}" for s in ordre if s["image"]}
         for colonne, (chemin, legende) in zip(st.columns(3), vues.items()):
             try:
                 colonne.image(figure(chemin, moi["identifiant"]), caption=legende)

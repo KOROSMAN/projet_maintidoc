@@ -54,7 +54,7 @@ class EtatMaintenance(TypedDict):
     categorie: str | None             # "documentation", "historique" ou "tickets"
     agent: str | None                 # agent choisi par l'orchestrateur
     etapes: list[dict]                # ce qui s'est passé, pour l'affichage
-    sources: list[dict]               # passages cités par l'agent documentaire
+    details: dict                     # sources, incertitude, question à poser : fournis par l'agent documentaire
     brouillon: dict | None            # ticket rédigé mais pas créé, qui attend une approbation
     reponse_finale: str | None        # dès qu'elle existe, le graphe s'arrête
 
@@ -118,7 +118,7 @@ def orchestrateur(etat):
     # Nouvelle question : même garde-fou que les autres modes, avant tout appel au LLM
     if garde_fou_securite.before_agent(etat, None):
         return {"messages": [AIMessage(MESSAGE_REFUS, name="orchestrateur")], "categorie": None, "agent": None,
-                "brouillon": None, "sources": [],
+                "brouillon": None, "details": {},
                 "etapes": [{"orchestrateur": "demande refusée par le garde-fou"}],
                 "reponse_finale": MESSAGE_REFUS}
 
@@ -131,7 +131,7 @@ def orchestrateur(etat):
         choix = Classification(justification="Classement impossible : documentation par défaut.",
                                categorie="documentation")
     agent = AGENTS[choix.categorie]
-    return {"categorie": choix.categorie, "agent": agent, "brouillon": None, "sources": [], "reponse_finale": None,
+    return {"categorie": choix.categorie, "agent": agent, "brouillon": None, "details": {}, "reponse_finale": None,
             "etapes": [{"orchestrateur": agent, "justification": choix.justification}]}
 
 
@@ -175,7 +175,7 @@ async def agent_documentaire(etat):
         request.tool_call["args"]["chemin_image"] = photo
         return await handler(request)
 
-    messages, sources = [], []
+    messages, details = [], {}
     try:
         outil = await _outil_mcp("rag_maintidoc", etat.get("utilisateur"))
         # La réponse du serveur est déjà rédigée et sourcée : on la transmet telle quelle,
@@ -189,11 +189,11 @@ async def agent_documentaire(etat):
                      "id": "appel_impose", "type": "tool_call"}
             messages = [AIMessage("", tool_calls=[appel]), await outil.ainvoke(appel)]
         reponse = _erreur_outil(messages[-1])
-        sources = ((messages[-1].artifact or {}).get("structured_content") or {}).get("sources", [])
+        details = (messages[-1].artifact or {}).get("structured_content") or {}
     except Exception as erreur:
         journal.warning("agent_documentaire : %r", erreur)      # la vraie cause, pour l'administrateur
         reponse = MESSAGE_INACCESSIBLE
-    return {**_rendre_la_main(etat, "agent_documentaire", messages, reponse), "sources": sources}
+    return {**_rendre_la_main(etat, "agent_documentaire", messages, reponse), "details": details}
 
 
 # ---------------------------------------------------------------- 4. Agent historique (via MCP, lecture seule)
@@ -416,7 +416,8 @@ def _resumer(etat, fil):
         if brouillon.get("erreur"):
             reponse = f"⚠️ {brouillon['erreur']}\n\n{reponse}"
     return {"reponse": reponse, "categorie": etat["categorie"], "agent": etat["agent"],
-            "etapes": etat["etapes"], "sources": etat.get("sources") or [], "brouillon": brouillon, "fil": fil}
+            "etapes": etat["etapes"], "sources": [], "brouillon": brouillon, "fil": fil,
+            **(etat.get("details") or {})}        # réponse documentaire : champs séparés au lieu d'un seul texte
 
 
 async def traiter_demande(question, chemin_image="", fil=None, utilisateur=None):

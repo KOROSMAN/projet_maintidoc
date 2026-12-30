@@ -5,6 +5,7 @@ pages utiles, source, licence et empreinte SHA-256. Les PDF ne sont pas dans Git
 
     python corpus.py telecharger    -> télécharge les PDF manquants et vérifie leur empreinte
     python corpus.py indexer        -> extrait et indexe tout le corpus dans Qdrant
+    python corpus.py figures        -> décrit et indexe les figures (long la première fois, puis en cache)
     python corpus.py                -> affiche l'état du corpus
 """
 import csv
@@ -41,6 +42,22 @@ def marque_citee(texte):
     """Marque nommée dans une question (« south bend », « Southbend », « le blond »...), ou None."""
     compact = re.sub(r"[^a-z0-9]", "", texte.lower())
     return next((m for m in marques() if re.sub(r"[^a-z0-9]", "", m.lower()) in compact), None)
+
+
+def manuel_cite(texte):
+    """Manuel dont le modèle est nommé (« South Bend EVS », « LeBlond 19 pouces »), ou None. Le modèle seul
+    ne suffit pas pour « 9 pouces » : il faut aussi la marque."""
+    marque = marque_citee(texte)
+    trouves = [d["fichier"] for d in catalogue().values() if d["marque"] and d["marque"] == marque and d["modeles"]
+               and re.search(rf"(?<![\d.,])({d['modeles']})", texte, re.IGNORECASE)]
+    return trouves[0] if len(trouves) == 1 else None
+
+
+def autres_manuels(marque=None, manuel=None):
+    """Manuels de constructeur à exclure quand la question porte sur une machine précise.
+    Les cours et les règlements (sans marque) restent toujours consultables."""
+    return [d["fichier"] for d in catalogue().values() if d["marque"]
+            and (d["fichier"] != manuel if manuel else d["marque"] != marque)]
 
 
 def marques():
@@ -91,17 +108,31 @@ def telecharger():
         print(f"Téléchargé : {doc['fichier']} ({len(contenu) // 1024} Ko)")
 
 
-def indexer(fichiers=None):
-    """Indexe le texte et les tableaux du corpus (ou de quelques fichiers). Les images ont leur module."""
-    from indexation import indexer_pdf
+def _a_indexer(fichiers):
+    """Documents demandés (tous par défaut) dont le PDF est présent et conforme au catalogue."""
     for doc in catalogue().values():
         if fichiers and doc["fichier"] not in fichiers:
             continue
-        if not _intact(doc):
+        if _intact(doc):
+            yield doc["fichier"], lire_pages(doc["pages"])
+        else:
             print(f"Ignoré, absent ou différent du catalogue : {doc['fichier']}")
-            continue
-        _, noeuds = indexer_pdf(chemin(doc["fichier"]), lire_pages(doc["pages"]))
-        print(f"{doc['fichier']:48s} {len(noeuds):4d} passages", flush=True)
+
+
+def indexer(fichiers=None):
+    """Indexe le texte et les tableaux du corpus (ou de quelques fichiers)."""
+    from indexation import indexer_pdf
+    for fichier, pages in _a_indexer(fichiers):
+        _, noeuds = indexer_pdf(chemin(fichier), pages)
+        print(f"{fichier:48s} {len(noeuds):4d} passages", flush=True)
+
+
+def indexer_figures(fichiers=None):
+    """Indexe les figures du corpus : OCR et descriptions, longs la première fois, sont gardés en cache."""
+    from images import indexer_images
+    for fichier, pages in _a_indexer(fichiers):
+        images = indexer_images(chemin(fichier), pages, afficher=lambda message: None)
+        print(f"{fichier:48s} {len(images):4d} figures", flush=True)
 
 
 def etat():
@@ -115,5 +146,6 @@ def etat():
 
 
 if __name__ == "__main__":
-    commandes = {"telecharger": telecharger, "indexer": lambda: indexer(sys.argv[2:]), "etat": etat}
+    commandes = {"telecharger": telecharger, "indexer": lambda: indexer(sys.argv[2:]),
+                 "figures": lambda: indexer_figures(sys.argv[2:]), "etat": etat}
     commandes[sys.argv[1] if len(sys.argv) > 1 else "etat"]()

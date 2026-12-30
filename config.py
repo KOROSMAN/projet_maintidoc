@@ -22,6 +22,7 @@ PAGES_PAR_DEFAUT = list(range(56, 67)) + list(range(76, 79))
 PDF_ARTICLE = DOSSIER_DATA / "attention_is_all_you_need.pdf"   # 2e document de test
 DOSSIER_CORPUS = DOSSIER_DATA / "corpus"                       # les autres PDF du corpus (corpus.py les télécharge)
 CATALOGUE = DOSSIER_DATA / "corpus.csv"                        # titre, version, droits d'accès... de chaque document
+LEXIQUE = DOSSIER_DATA / "lexique.csv"                       # termes d'atelier français -> anglais
 PARC_MACHINES = DOSSIER_DATA / "parc_machines.csv"             # machines fictives
 INTERVENTIONS = DOSSIER_DATA / "interventions.csv"             # leurs interventions passées
 UTILISATEURS = DOSSIER_DATA / "utilisateurs.csv"               # utilisateurs fictifs et leurs rôles
@@ -32,14 +33,14 @@ COLLECTION_TEXTE = os.getenv("COLLECTION_TEXTE", "maintidoc")      # texte, tabl
 COLLECTION_CLIP = os.getenv("COLLECTION_CLIP", "maintidoc_clip")   # vecteurs CLIP des images
 
 # --- Base PostgreSQL (conteneur Docker maintidoc-db) : les tickets ---
-PG_HOTE = os.getenv("PG_HOTE", "localhost")
+PG_HOTE = os.getenv("PG_HOTE", "127.0.0.1")
 PG_PORT = int(os.getenv("PG_PORT", "5432"))
 PG_UTILISATEUR = os.getenv("PG_UTILISATEUR", "postgres")
 PG_MOT_DE_PASSE = os.getenv("PG_MOT_DE_PASSE", "postgres")
 PG_BASE = os.getenv("PG_BASE", "maintidoc")
 
 # --- Modèles servis par Ollama ---
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")    # même raison
 MODELE_LLM = os.getenv("MODELE_LLM", "qwen2.5:7b")          # génère les réponses
 MODELE_EMBEDDING = os.getenv("MODELE_EMBEDDING", "bge-m3")  # vecteurs du texte
 DIMENSION_EMBEDDING = 1024                                   # taille des vecteurs bge-m3
@@ -69,6 +70,16 @@ MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encod
 MODELE_CLIP_TEXTE = os.getenv("MODELE_CLIP_TEXTE",
                               "sentence-transformers/clip-ViT-B-32-multilingual-v1")  # encode les questions (multilingue)
 DIMENSION_CLIP = 512
+
+# --- Recherche (recherche.py, reranker.py) ---
+CANDIDATS_TEXTE = 16                                         # textes et tableaux relus par le reranker
+CANDIDATS_FIGURES = 5                                        # figures, pour chacune des deux recherches (sens, CLIP)
+MODELE_RERANKER = os.getenv("MODELE_RERANKER", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1")
+
+SEUIL_PERTINENCE = 0.3                                       # meilleur score du reranker en dessous : réponse incertaine
+# Photo : écart de ressemblance CLIP entre la 1re et la 2e figure. Mesuré sur 60 photos simulées : au-delà de 0,05, la figure
+# était toujours la bonne. Le score seul ne sépare pas une pièce connue d'une pièce étrangère.
+ECART_PHOTO = 0.05
 
 # --- Tickets de maintenance (tickets.py, approbation.py) ---
 TABLE_TICKETS = os.getenv("TABLE_TICKETS", "tickets")

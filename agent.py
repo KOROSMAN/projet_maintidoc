@@ -8,7 +8,7 @@ Différence avec rag.py :
 Outils :
   rechercher_texte     -> passages de texte du manuel (procédures, explications)
   rechercher_tableaux  -> tableaux (dépannage : symptôme / cause / solution)
-  rechercher_images    -> figures (descriptions générées + recherche CLIP)
+  rechercher_images    -> figures (légendes et descriptions + recherche CLIP)
 
 Gestion du contexte : l'historique de la conversation est gardé en mémoire (checkpointer),
 par fil de discussion (thread_id) : on peut poser une question de suivi.
@@ -28,8 +28,8 @@ from langchain_ollama import ChatOllama
 from langgraph.checkpoint.memory import InMemorySaver
 
 from config import MODELE_LLM, OLLAMA_URL
-from corpus import marque_citee
-from rag import rechercher
+from parc import equipement_cite
+from recherche import rechercher
 
 CONSIGNE_AGENT = """Tu es MaintiDoc, un assistant documentaire pour les techniciens de maintenance.
 Tu disposes d'outils de recherche dans la documentation technique indexée.
@@ -107,25 +107,7 @@ def rechercher_tableaux(requete: str) -> str:
 def rechercher_images(requete: str) -> str:
     """Cherche parmi les FIGURES des documents (photos, schémas) : emplacement d'une pièce,
     d'un voyant, d'un bouchon, aspect d'un composant. Renvoie la légende et une description de chaque figure."""
-    resultats = rechercher(requete, k=3, type_="image", **_filtres())
-    texte = _formater(resultats)
-    # Complément CLIP : figures proches de la requête dans l'espace image/texte
-    try:
-        from images import rechercher_images_clip
-        vues = {s["image_path"] for s in sources_trouvees()}
-        for noeud, score in rechercher_images_clip(requete, k=2, **_filtres()):
-            m = noeud.metadata
-            if m.get("image_path") in vues:
-                continue
-            sources_trouvees().append({"fichier": m["fichier"], "page": m["page"], "type": "image (CLIP)",
-                             "document": m["document"], "version": m["version"],
-                             "score": round(score or 0, 3), "image_path": m.get("image_path"),
-                             "extrait": m.get("legende", "")})
-            texte += f"\n\n---\n\n(source : {m['fichier']}, p. {m['page']}, image trouvée par CLIP)\n" \
-                     f"Légende : {m.get('legende', '')}"
-    except Exception:          # CLIP non disponible : on garde les descriptions seules
-        pass
-    return texte
+    return _formater(rechercher(requete, k=3, type_="image", **_filtres()))
 
 
 OUTILS = [rechercher_texte, rechercher_tableaux, rechercher_images]
@@ -188,7 +170,8 @@ MESSAGE_RELANCE = ("Tu n'as consulté aucun outil. Cherche d'abord dans la docum
 
 def preparer_recherche(question, fichier=None, utilisateur=None):
     """Avant chaque question : liste de sources neuve, note qui la pose et limite (ou non) la recherche à un fichier."""
-    _question_en_cours.set({"filtres": {"utilisateur": utilisateur, "fichier": fichier, "marque": marque_citee(question)},
+    _question_en_cours.set({"filtres": {"utilisateur": utilisateur, "fichier": fichier,
+                                        **equipement_cite(question)},
                             "sources": []})
 
 

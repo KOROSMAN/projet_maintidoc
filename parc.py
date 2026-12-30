@@ -8,6 +8,7 @@ import re
 from datetime import date
 
 from config import INTERVENTIONS, PARC_MACHINES
+from corpus import etiquettes, manuel_cite, marque_citee
 
 # « tour 3 », « Tour n°3 », « compresseur 2 »... mais pas « compresseur 2 étages » ni « compresseur 15 kW »
 IDENTIFIANT = re.compile(r"\b(tour|compresseur|comp)[\s-]*(?:n°\s*)?0*(\d+)\b"
@@ -23,6 +24,36 @@ def machines():
     """{identifiant: ligne du registre}"""
     with open(PARC_MACHINES, newline="", encoding="utf-8") as f:      # ouverture en lecture uniquement
         return {m["machine_id"]: m for m in csv.DictReader(f)}
+
+
+def _citees(texte):
+    noms = {m[0].upper() for m in IDENTIFIANT.finditer(ecrire_identifiants(texte))}
+    return [ligne for machine, ligne in machines().items() if machine in noms]
+
+
+def machines_sans_manuel(texte):
+    """Machines nommées dont le manuel n'est pas dans la documentation."""
+    return [ligne["machine_id"] for ligne in _citees(texte) if not ligne["manuel"]]
+
+
+def couverture(texte):
+    """Phrase ajoutée à la question pour le LLM : il ne connaît pas les numéros internes des machines."""
+    return " ".join(f"{m['machine_id']} : " + (f"machine décrite par le « {etiquettes(m['manuel'])['document']} »." if m["manuel"] else
+                    "son manuel n'est PAS dans la documentation. Donne seulement des informations générales, jamais une "
+                    "valeur comme si elle appartenait à cette machine.") for m in _citees(texte))
+
+
+def equipement_cite(texte):
+    """De quelle machine parle la question ? {"marque", "manuel"}, avec None quand on ne sait pas.
+    « TOUR-02 » -> le manuel inscrit au registre ; « LeBlond 19 pouces » -> son manuel ; « South Bend » -> la marque."""
+    manuels = {ligne["manuel"] for ligne in _citees(texte)} - {""}
+    manuel = manuels.pop() if len(manuels) == 1 else manuel_cite(texte)
+    return {"marque": marque_citee(texte), "manuel": manuel}
+
+
+def sans_identifiant(texte):
+    """« la poupée du TOUR-02 » -> « la poupée du tour » : ce numéro interne n'existe dans aucun manuel."""
+    return IDENTIFIANT.sub(lambda m: "tour" if m[1][:4].lower() == "tour" else "compresseur", texte)
 
 
 def _ajouter_mois(jour, mois):

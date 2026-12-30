@@ -17,7 +17,7 @@ from qdrant_client import QdrantClient, models
 
 from config import (CHEVAUCHEMENT, COLLECTION_TEXTE, DIMENSION_EMBEDDING, MODELE_EMBEDDING,
                     OLLAMA_URL, QDRANT_URL, TAILLE_CHUNK)
-from corpus import EN_VIGUEUR, etiquettes, marques
+from corpus import EN_VIGUEUR, autres_manuels, etiquettes
 from extraction import extraire_tout
 from utilisateurs import niveaux_accessibles
 
@@ -98,20 +98,22 @@ def indexer_pdf(chemin_pdf, pages=None):
     return contenu, noeuds
 
 
-def filtres(utilisateur=None, type_=None, fichier=None, famille=None, anciennes=False, marque=None):
+def filtres(utilisateur=None, type_=None, fichier=None, famille=None, anciennes=False, marque=None,
+            manuel=None):
     """Filtres appliqués PAR QDRANT, avant la recherche : un passage interdit n'arrive jamais au LLM.
     Sans utilisateur, seuls les documents généraux sont visibles."""
     conditions = [MetadataFilter(key="acces", value=niveaux_accessibles(utilisateur), operator=FilterOperator.IN)]
     if not anciennes:                          # par défaut, on ignore les versions remplacées
         conditions.append(MetadataFilter(key="statut", value=EN_VIGUEUR))
-    for cle, valeur in (("type", type_), ("fichier", fichier)):
-        if valeur:
-            conditions.append(MetadataFilter(key=cle, value=valeur))
+    if type_:                                  # un type, ou une liste de types
+        conditions.append(MetadataFilter(key="type", value=[type_] if isinstance(type_, str) else type_,
+                                         operator=FilterOperator.IN))
+    if fichier:
+        conditions.append(MetadataFilter(key="fichier", value=fichier))
     if famille:
         conditions.append(MetadataFilter(key="famille", value=[famille, "commun"], operator=FilterOperator.IN))
-    if marque:       # question sur un LeBlond : jamais l'huile du manuel South Bend
-        autres = [m for m in marques() if m != marque]
-        conditions.append(MetadataFilter(key="marque", value=autres, operator=FilterOperator.NIN))
+    if marque or manuel:       # question sur un LeBlond : jamais l'huile du manuel South Bend
+        conditions.append(MetadataFilter(key="fichier", value=autres_manuels(marque, manuel), operator=FilterOperator.NIN))
     return MetadataFilters(filters=conditions, condition=FilterCondition.AND)
 
 

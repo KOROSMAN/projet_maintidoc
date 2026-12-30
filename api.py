@@ -61,6 +61,7 @@ class Personne(BaseModel):
 
 
 class Source(BaseModel):
+    numero: int = 0
     document: str
     fichier: str
     page: int
@@ -83,6 +84,10 @@ class Brouillon(BaseModel):
 
 class Reponse(BaseModel):
     reponse: str
+    incertitude: Literal["faible", "moyenne", "forte"] | None = None      # None : réponse non documentaire
+    a_verifier: str = ""
+    clarification: str = ""           # question à poser à la personne quand la demande est ambiguë
+    citations: list[int] = []         # numéros des sources citées dans la réponse
     agent: str | None = None
     etapes: list[dict] = []
     sources: list[Source] = []
@@ -186,7 +191,7 @@ async def _enregistrer_photo(photo):
 def _source(s):
     """Une source prête à être affichée : l'adresse de la figure remplace son chemin sur le serveur."""
     chemin = Path(s["image_path"]) if s["type"].startswith("image") and s.get("image_path") else None
-    return Source(**{c: s[c] for c in ("document", "fichier", "page", "version", "type", "score", "extrait")},
+    return Source(**{c: s[c] for c in ("document", "fichier", "page", "version", "type", "score", "extrait")}, numero=s.get("numero", 0),
                   image=f"/images/{chemin.parent.name}/{chemin.name}" if chemin else None)
 
 
@@ -214,7 +219,23 @@ def _reponse(resultat, auteur):
     return Reponse(reponse=_sans_image(resultat["reponse"]), agent=resultat.get("agent"),
                    etapes=[_etape(e) for e in resultat.get("etapes", []) if "resultat_de" not in e],
                    sources=[_source(s) for s in resultat["sources"]],
+                   incertitude=resultat.get("incertitude"), citations=resultat.get("citations", []),
+                   a_verifier=_sans_image(resultat.get("a_verifier", "")),
+                   clarification=_sans_image(resultat.get("clarification", "")),
                    brouillon=_brouillon(resultat, auteur) if "brouillon" in resultat else None)
+
+
+# Questions en attente d'une précision : {(personne, conversation): question}
+_a_preciser: dict[tuple[str, str], str] = {}
+
+
+def _completer(question, cle):
+    """L'assistant vient de demander « quelle pièce ? » ou « quelle machine ? » : la réponse courte (« le tablier »)
+    est ajoutée à la question précédente. Une phrase longue, une question ou une demande de ticket est une
+    nouvelle demande."""
+    precedente = _a_preciser.pop(cle, "")
+    courte = len(question.split()) <= 8 and "?" not in question and not orchestrateur.MOT_TICKET.search(question)
+    return f"{precedente} (précision : {question})" if precedente and courte else question
 
 
 @app.post("/demandes", tags=["questions"])
@@ -228,22 +249,27 @@ async def demander(
 ) -> Reponse:
     """Pose une question, avec une photo si besoin.
 
-    - **assistant** : l'application complète (documentation, historique, tickets) ;
+    - **assistant** : l'application complète (documentation, historique, tickets). S'il demande une précision,
+      répondez dans la même `conversation` ;
     - **agent**, **graphe**, **rag** : la documentation seule. `conversation` permet une question de suivi
       (agent et graphe), `fichier` limite la recherche à un document."""
     limiter(personne)
     identifiant, debut = personne["identifiant"], time.monotonic()
     chemin = await _enregistrer_photo(photo) if photo else None
+    cle = (identifiant, conversation)
     try:
         if mode == "assistant":
+            question = _completer(question, cle)[:2000]
             # Un fil neuf par demande : deux brouillons peuvent attendre en même temps sans se remplacer
             resultat = await orchestrateur.traiter_demande(question, str(chemin or ""), utilisateur=identifiant)
         else:
-            if chemin:
+            if chemin and mode != "rag":              # le RAG compare lui-même la photo aux figures
                 question = await asyncio.to_thread(question_avec_photo, question, chemin)
             # L'identifiant fait partie du fil : personne ne peut reprendre la conversation d'un autre
             options = {"fichier": fichier or None, "utilisateur": identifiant}
-            if mode != "rag":
+            if mode == "rag":
+                options["photo"] = chemin
+            else:
                 options["fil"] = f"{identifiant}:{conversation or uuid.uuid4()}"
             fonction = {"agent": repondre_agent, "graphe": repondre_graphe, "rag": repondre}[mode]
             resultat = await asyncio.to_thread(fonction, question, **options)
@@ -255,6 +281,8 @@ async def demander(
             chemin.unlink(missing_ok=True)
 
     reponse = _reponse(resultat, identifiant)
+    if mode == "assistant" and conversation and reponse.clarification:
+        _a_preciser[cle] = question
     if reponse.brouillon:
         _brouillons[reponse.brouillon.id] = reponse.brouillon
     elif mode == "assistant":
