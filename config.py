@@ -58,6 +58,7 @@ API_PORT = int(os.getenv("API_PORT", "8000"))
 API_URL = os.getenv("API_URL", f"http://127.0.0.1:{API_PORT}")       # adresse utilisée par Streamlit (et le bot)
 TABLE_COMPTES = os.getenv("TABLE_COMPTES", "comptes")
 TABLE_SESSIONS = os.getenv("TABLE_SESSIONS", "sessions")
+TABLE_LIAISONS = os.getenv("TABLE_LIAISONS", "liaisons")      # compte Discord -> personne
 DUREE_SESSION = 8 * 3600                                     # une journée de travail, en secondes
 QUESTIONS_PAR_MINUTE = int(os.getenv("QUESTIONS_PAR_MINUTE", "10"))  # par personne
 ECHECS_CONNEXION = 5                                         # mots de passe faux acceptés en 5 minutes
@@ -65,6 +66,11 @@ DOSSIER_UPLOADS = DOSSIER_DATA / "uploads"                   # PDF ajoutés depu
 DOSSIER_PHOTOS = DOSSIER_UPLOADS / "photos"                  # photos jointes, effacées après la réponse
 TAILLE_PHOTO_MAX = 10 * 1024 * 1024
 TAILLE_PDF_MAX = 50 * 1024 * 1024
+
+# --- Bot Discord (bot_discord.py) ---
+JETON_DISCORD = os.getenv("JETON_DISCORD", "")               # à définir dans .env, jamais dans le code
+SECRET_BOT = os.getenv("SECRET_BOT", "")                     # prouve à l'API que la demande vient bien du bot
+DUREE_CODE = 600                                             # validité du code qui relie un compte Discord, en secondes
 
 # --- CLIP (images et texte dans le même espace vectoriel) ---
 MODELE_CLIP = os.getenv("MODELE_CLIP", "clip-ViT-B-32")                  # encode les images

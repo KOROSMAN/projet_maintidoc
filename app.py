@@ -119,6 +119,14 @@ with st.sidebar:
         st.session_state.clear()
         st.rerun()
 
+    if st.button("Relier mon compte Discord", use_container_width=True):
+        try:
+            code = appeler("POST", "/messagerie/code").json()
+            st.info(f"Dans Discord, envoyez au bot : `/start code:{code['code']}` (valable {code['expire_dans'] // 60} minutes, "
+                    "une seule fois). Ne donnez ce code à personne.")
+        except ErreurApi as erreur:
+            st.error(str(erreur))
+
     st.subheader("1. Documents")
     if moi["peut_approuver"]:                          # techniciens et responsables
         with st.expander("Ajouter un document"):

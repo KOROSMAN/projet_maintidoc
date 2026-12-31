@@ -39,6 +39,9 @@ argon2-cffi               # empreintes des mots de passe
 streamlit
 httpx                     # appels à l'API
 
+# Bot
+discord.py>=2.7,<3
+
 # Notebooks
 jupyter
 ipykernel

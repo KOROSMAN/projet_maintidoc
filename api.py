@@ -10,6 +10,7 @@ Lancement (depuis la racine du projet) :   python api.py
 Documentation interactive :                http://127.0.0.1:8000/docs
 """
 import asyncio
+import hmac
 import io
 import logging
 import re
@@ -23,7 +24,7 @@ import psycopg
 import pymupdf
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.security import APIKeyHeader, OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from langchain_core.tools import ToolException
 from PIL import Image, ImageOps
 from pydantic import BaseModel
@@ -31,8 +32,8 @@ from pydantic import BaseModel
 import comptes
 import orchestrateur
 from agent import MESSAGE_PANNE, repondre_agent
-from config import (API_HOTE, API_PORT, DOSSIER_DATA, DOSSIER_PHOTOS, DOSSIER_UPLOADS, DUREE_SESSION, MCP_URL,
-                    OLLAMA_URL, QDRANT_URL, QUESTIONS_PAR_MINUTE, TAILLE_PDF_MAX, TAILLE_PHOTO_MAX)
+from config import (API_HOTE, API_PORT, DOSSIER_DATA, DOSSIER_PHOTOS, DOSSIER_UPLOADS, DUREE_CODE, DUREE_SESSION, MCP_URL,
+                    OLLAMA_URL, QDRANT_URL, QUESTIONS_PAR_MINUTE, SECRET_BOT, TAILLE_PDF_MAX, TAILLE_PHOTO_MAX)
 from corpus import catalogue, etiquettes, lire_pages
 from graphe_agent import repondre_graphe
 from images import indexer_images, question_avec_photo
@@ -160,6 +161,30 @@ def deconnexion(personne: Connecte, jeton: Annotated[str, Depends(lire_jeton)]):
 @app.get("/moi", tags=["session"])
 def moi(personne: Connecte) -> Personne:
     return Personne(**personne, peut_approuver=personne["role"] in ROLES_APPROBATION)
+
+
+@app.post("/messagerie/code", tags=["session"])
+def code_messagerie(personne: Connecte) -> dict:
+    """Code à usage unique qui relie un compte Discord à la personne connectée (commande /start du bot)."""
+    return {"code": comptes.creer_code(personne["identifiant"]), "expire_dans": DUREE_CODE}
+
+
+def bot_reconnu(secret: Annotated[str, Depends(APIKeyHeader(name="X-MaintiDoc-Bot"))]):
+    """Seul le bot connaît ce secret : personne d'autre ne peut dire « je parle au nom du compte Discord 123 »."""
+    if len(SECRET_BOT) < 32 or not hmac.compare_digest(secret.encode(), SECRET_BOT.encode()):
+        raise HTTPException(403, "Bot non reconnu : vérifiez SECRET_BOT dans .env.")
+
+
+@app.post("/messagerie/session", tags=["session"], dependencies=[Depends(bot_reconnu)])
+def session_messagerie(compte: Annotated[str, Form(pattern=r"^discord:\d{1,20}$")],
+                       code: Annotated[str, Form(max_length=20)] = "") -> Session:
+    """Session de la personne reliée à ce compte. Avec un code, le compte est d'abord relié."""
+    try:
+        if code:
+            comptes.relier(compte, code)
+        return Session(access_token=comptes.connecter_messagerie(compte))
+    except PermissionError as erreur:
+        raise HTTPException(403, str(erreur)) from None
 
 
 # ---------------------------------------------------------------- 3. Questions
