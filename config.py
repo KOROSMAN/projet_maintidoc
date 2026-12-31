@@ -45,6 +45,7 @@ MODELE_LLM = os.getenv("MODELE_LLM", "qwen2.5:7b")          # génère les répo
 MODELE_EMBEDDING = os.getenv("MODELE_EMBEDDING", "bge-m3")  # vecteurs du texte
 DIMENSION_EMBEDDING = 1024                                   # taille des vecteurs bge-m3
 MODELE_VISION = os.getenv("MODELE_VISION", "qwen2.5vl:3b")   # décrit les images
+MODELE_EXEMPLES = os.getenv("MODELE_EXEMPLES", "qwen3.5:9b")   # écrit et relit les exemples du reranker (jeu_reranker.py)
 
 # --- Serveur MCP (mcp_server.py) ---
 MCP_HOTE = os.getenv("MCP_HOTE", "127.0.0.1")                # accessible depuis ce PC seulement
@@ -74,9 +75,15 @@ DIMENSION_CLIP = 512
 # --- Recherche (recherche.py, reranker.py) ---
 CANDIDATS_TEXTE = 16                                         # textes et tableaux relus par le reranker
 CANDIDATS_FIGURES = 5                                        # figures, pour chacune des deux recherches (sens, CLIP)
-MODELE_RERANKER = os.getenv("MODELE_RERANKER", "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1")
+MODELE_RERANKER_INITIAL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+DOSSIER_MODELES = RACINE / "modeles"
+RERANKER_ADAPTE = "reranker-maintidoc-v1"                    # créé par adaptation_reranker.py, trop lourd pour Git
+_adapte = DOSSIER_MODELES / RERANKER_ADAPTE
+# Le reranker adapté s'il est installé, sinon le modèle initial
+MODELE_RERANKER = os.getenv("MODELE_RERANKER") or (str(_adapte) if (_adapte / "model.safetensors").exists() else MODELE_RERANKER_INITIAL)
 
-SEUIL_PERTINENCE = 0.3                                       # meilleur score du reranker en dessous : réponse incertaine
+# Meilleur score du reranker en dessous : réponse incertaine. Le modèle adapté note plus sévèrement (réglé sur la validation, notebook 13)
+SEUIL_PERTINENCE = 0.1 if MODELE_RERANKER == str(_adapte) else 0.3
 # Photo : écart de ressemblance CLIP entre la 1re et la 2e figure. Mesuré sur 60 photos simulées : au-delà de 0,05, la figure
 # était toujours la bonne. Le score seul ne sépare pas une pièce connue d'une pièce étrangère.
 ECART_PHOTO = 0.05

@@ -1,0 +1,58 @@
+{
+  "nom": "reranker-maintidoc-v1",
+  "date": "2026-12-31",
+  "modele_initial": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+  "revision_initiale": "1427fd652930e4ba29e8149678df786c240d8825",
+  "exemples_sha256": "ee923b829369fd37941199126d742ca740c2ded315dcad731489e13462d2d271",
+  "poids_sha256": "4077df451cf55b9990d092b3759c7e9cae8e7b9040bdd53f5e0cf28b8df56730",
+  "questions": {
+    "entrainement": 552,
+    "validation": 107,
+    "test": 245
+  },
+  "longueur_max": 384,
+  "epoques": 4,
+  "questions_par_lot": 8,
+  "contre_exemples": 3,
+  "reglage_retenu": {
+    "pas": 5e-05,
+    "graine": 0,
+    "epoque": 4,
+    "ndcg5_validation": 0.7638,
+    "courbe": [
+      0.6853,
+      0.7172,
+      0.7499,
+      0.7532,
+      0.7638
+    ]
+  },
+  "essais": [
+    {
+      "pas": 2e-05,
+      "graine": 0,
+      "epoque": 3,
+      "ndcg5_validation": 0.7561,
+      "courbe": [
+        0.6853,
+        0.7198,
+        0.7366,
+        0.7561,
+        0.7479
+      ]
+    },
+    {
+      "pas": 5e-05,
+      "graine": 0,
+      "epoque": 4,
+      "ndcg5_validation": 0.7638,
+      "courbe": [
+        0.6853,
+        0.7172,
+        0.7499,
+        0.7532,
+        0.7638
+      ]
+    }
+  ]
+}
