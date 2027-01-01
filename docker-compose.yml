@@ -106,7 +106,24 @@ services:
     depends_on:
       api: {condition: service_healthy}
 
+  mlflow:                                     # suivi des modèles ; l'application n'en dépend pas
+    image: ghcr.io/mlflow/mlflow:v3.19.0
+    command: mlflow server --host 0.0.0.0 --port 5000 --workers 1 --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artefacts
+    environment:
+      MLFLOW_DISABLE_TELEMETRY: "true"        # aucune statistique d'utilisation envoyée
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"   # tâches de fond inutiles ici : 2 Go de mémoire en moins
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow:/mlflow
+      - ./suivi_mlflow.py:/maintidoc/suivi_mlflow.py:ro
+      - ./modeles:/maintidoc/modeles:ro
+      - ./data/reranker:/maintidoc/data/reranker:ro
+      - ./data/evaluation:/maintidoc/data/evaluation:ro
+    restart: unless-stopped
+
 volumes:
   qdrant:
   pgdata:
   huggingface:
+  mlflow:

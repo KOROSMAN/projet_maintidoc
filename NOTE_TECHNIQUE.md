@@ -34,6 +34,7 @@ Version 4. La première version et ses erreurs sont gardées dans [docs/NOTE_TEC
 | `api` | sessions, droits, limites, graphe LangGraph | signature, secret du bot, base |
 | `mcp` | 5 outils : 2 pour la documentation, 2 pour l'atelier, `create_ticket` | signature, base |
 | `qdrant`, `db` | vecteurs ; comptes, sessions et tickets | |
+| `mlflow` | suivi des modèles ; l'application n'en dépend pas | aucun |
 
 Ollama reste hors de Docker pour utiliser directement la carte graphique. Tous les ports n'écoutent que sur le PC.
 
@@ -113,7 +114,8 @@ Voir [docs/RAPPORT_EVALUATION.md](docs/RAPPORT_EVALUATION.md). Ce sont des résu
 - **Brouillons en mémoire.** Ils disparaissent si l'API redémarre. Un ticket ne peut pas encore être fermé.
 - **Pas de HTTPS** : prévu pour un seul PC. Sur un réseau, il faudrait un certificat et un mot de passe PostgreSQL choisi.
 - **Discord** voit passer les questions, les photos et les réponses.
-- **MinIO et MLflow** ne sont pas utilisés : les fichiers sont dans un dossier partagé, et le suivi du modèle dans une fiche JSON versionnée.
+- **MinIO** n'est pas utilisé : sur un seul PC, un dossier partagé entre les conteneurs suffit. Il deviendrait utile avec plusieurs serveurs.
+- **MLflow** reçoit les mesures après coup (`suivi_mlflow.py`), à partir de la fiche du modèle et des résultats. Les poids restent dans `modeles/`.
 
 ## 8. Suite possible
 
