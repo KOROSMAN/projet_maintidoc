@@ -20,7 +20,6 @@ pillow
 langchain
 langchain-ollama
 langgraph
-langgraph-cli[inmem]      # LangGraph Studio (serveur de développement)
 
 # MCP
 mcp<2                     # la version 2 renomme FastMCP et bloque langchain-mcp-adapters
@@ -41,7 +40,3 @@ httpx                     # appels à l'API
 
 # Bot
 discord.py>=2.7,<3
-
-# Notebooks
-jupyter
-ipykernel

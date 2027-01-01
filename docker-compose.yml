@@ -1,29 +1,112 @@
-# Bases de données de MaintiDoc.
-# Lancement : docker compose up -d
-# Les données sont conservées dans des volumes (elles survivent à un redémarrage).
+# MaintiDoc complet.
+# Lancement : docker compose up -d        Arrêt : docker compose stop        État : docker compose ps
+#
+# Ollama reste installé sur le PC, hors de Docker : il utilise directement la carte graphique.
+# Les données sont dans des volumes : elles survivent à un arrêt et à une mise à jour.
+# Chaque service ne reçoit que les secrets dont il a besoin ; ils viennent du fichier .env.
+
+x-programme: &programme
+  image: maintidoc:4.0
+  build: .
+  restart: unless-stopped
+  extra_hosts:
+    - "host.docker.internal:host-gateway"     # adresse du PC, vue depuis un conteneur
+
+x-moteur: &moteur                             # commun au serveur MCP et à l'API
+  QDRANT_URL: http://qdrant:6333
+  OLLAMA_URL: ${OLLAMA_URL_DOCKER:-http://host.docker.internal:11434}
+  PG_HOTE: db
+  PG_MOT_DE_PASSE: ${PG_MOT_DE_PASSE:-postgres}
+  SECRET_APPROBATION: ${SECRET_APPROBATION:?absent du fichier .env, voir .env.example}
+  MCP_URL: http://mcp:24001/mcp
+
 services:
-  qdrant:                               # vecteurs du texte et des images
+  qdrant:                                     # vecteurs du texte et des images
     image: qdrant/qdrant:v1.21.0
     container_name: maintidoc-qdrant
     ports:
-      - "127.0.0.1:6333:6333"           # accessible depuis ce PC seulement ; tableau de bord : /dashboard
+      - "127.0.0.1:6333:6333"                 # accessible depuis ce PC seulement ; tableau de bord : /dashboard
     volumes:
       - qdrant:/qdrant/storage
     restart: unless-stopped
 
-  db:                                   # tickets de maintenance
+  db:                                         # comptes, sessions et tickets
     image: pgvector/pgvector:pg16
-    container_name: maintidoc-db
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres     # local uniquement : en production, via un fichier .env
+      POSTGRES_PASSWORD: ${PG_MOT_DE_PASSE:-postgres}
       POSTGRES_DB: maintidoc
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d maintidoc"]
+      interval: 5s
+      retries: 20
     restart: unless-stopped
+
+  mcp:                                        # outils : documentation, historique, tickets
+    <<: *programme
+    command: python mcp_server.py
+    environment:
+      <<: *moteur
+      MCP_HOTE: 0.0.0.0
+    ports:
+      - "127.0.0.1:24001:24001"
+    volumes: &fichiers
+      - ./data:/app/data                      # les photos envoyées à l'API sont lues ici par le serveur MCP
+      - ./modeles:/app/modeles:ro
+      - huggingface:/cache/huggingface        # modèles CLIP, téléchargés au premier usage
+    depends_on:
+      db: {condition: service_healthy}
+      qdrant: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 24001), 3)"]
+      interval: 10s
+      start_period: 60s
+      retries: 10
+
+  api:                                        # seule porte d'entrée : sessions, droits, limites d'appels
+    <<: *programme
+    command: python api.py
+    environment:
+      <<: *moteur
+      API_HOTE: 0.0.0.0
+      SECRET_BOT: ${SECRET_BOT:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes: *fichiers
+    depends_on:
+      mcp: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/openapi.json', timeout=5)"]
+      interval: 10s
+      start_period: 60s
+      retries: 10
+
+  web:                                        # interface Streamlit : aucun secret, aucun accès aux bases
+    <<: *programme
+    command: streamlit run app.py --server.address=0.0.0.0 --server.headless=true --browser.gatherUsageStats=false
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api: {condition: service_healthy}
+
+  bot:                                        # bot Discord : n'a pas le secret qui signe les approbations
+    <<: *programme
+    command: python bot_discord.py
+    restart: on-failure:3                     # sans jeton Discord dans .env, il s'arrête au lieu de tourner en boucle
+    environment:
+      API_URL: http://api:8000
+      SECRET_BOT: ${SECRET_BOT:-}
+      JETON_DISCORD: ${JETON_DISCORD:-}
+    depends_on:
+      api: {condition: service_healthy}
 
 volumes:
   qdrant:
   pgdata:
+  huggingface:

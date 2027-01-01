@@ -33,3 +33,6 @@ data/corpus/
 # Modèles adaptés (470 Mo) : à recréer avec « python adaptation_reranker.py entrainer ». Leur fiche est versionnée.
 modeles/*/*
 !modeles/*/fiche.json
+
+# Sauvegardes de la base (empreintes des mots de passe)
+sauvegarde*.sql

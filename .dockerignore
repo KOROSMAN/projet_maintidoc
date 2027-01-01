@@ -1,0 +1,5 @@
+# Rien de privé ni de lourd dans l'image : le code seulement. data/ et modeles/ sont montés au lancement.
+*
+!*.py
+!requirements.txt
+!versions.txt

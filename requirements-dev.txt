@@ -1,0 +1,7 @@
+# Pour développer : l'application, plus les notebooks, LangGraph Studio et les tests
+-r requirements.txt
+
+jupyter
+ipykernel
+langgraph-cli[inmem]      # LangGraph Studio (serveur de développement)
+pytest

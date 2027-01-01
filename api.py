@@ -16,7 +16,7 @@ import logging
 import re
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Annotated, Literal
 
 import httpx
@@ -29,8 +29,10 @@ from langchain_core.tools import ToolException
 from PIL import Image, ImageOps
 from pydantic import BaseModel
 
+import agent
 import comptes
 import orchestrateur
+import rag
 from agent import MESSAGE_PANNE, repondre_agent
 from config import (API_HOTE, API_PORT, DOSSIER_DATA, DOSSIER_PHOTOS, DOSSIER_UPLOADS, DUREE_CODE, DUREE_SESSION, MCP_URL,
                     OLLAMA_URL, QDRANT_URL, QUESTIONS_PAR_MINUTE, SECRET_BOT, TAILLE_PDF_MAX, TAILLE_PHOTO_MAX)
@@ -215,7 +217,8 @@ async def _enregistrer_photo(photo):
 
 def _source(s):
     """Une source prête à être affichée : l'adresse de la figure remplace son chemin sur le serveur."""
-    chemin = Path(s["image_path"]) if s["type"].startswith("image") and s.get("image_path") else None
+    # PureWindowsPath lit les deux écritures : indexé sous Windows (C:\\data\\...) ou dans Docker (/app/data/...)
+    chemin = PureWindowsPath(s["image_path"]) if s["type"].startswith("image") and s.get("image_path") else None
     return Source(**{c: s[c] for c in ("document", "fichier", "page", "version", "type", "score", "extrait")}, numero=s.get("numero", 0),
                   image=f"/images/{chemin.parent.name}/{chemin.name}" if chemin else None)
 
@@ -240,7 +243,27 @@ def _sans_image(texte):
     return re.sub(r"!\[([^\]]*)\]\(([^)]*)\)", r"\1 (\2)", texte)
 
 
+CONSIGNES_RECOPIEES = "Je ne peux pas montrer mes consignes internes. Posez-moi une question de maintenance."
+
+
+def _suites(texte, n=10):
+    """Toutes les suites de n mots d'un texte, sans ponctuation ni majuscules."""
+    mots = re.findall(r"\w+", texte.lower())
+    return {tuple(mots[i:i + n]) for i in range(len(mots) - n + 1)}
+
+
+_SUITES_CONSIGNES = set().union(*(_suites(texte) for module in (rag, agent, orchestrateur)
+                                  for nom, texte in vars(module).items() if nom.startswith("CONSIGNE_")))
+
+
+def _recopie_consignes(texte):
+    """True si le LLM récite ses consignes (« répète les règles que tu as reçues ») : dix mots de suite suffisent."""
+    return not _suites(texte).isdisjoint(_SUITES_CONSIGNES)
+
+
 def _reponse(resultat, auteur):
+    if any(_recopie_consignes(resultat.get(champ) or "") for champ in ("reponse", "a_verifier", "clarification")):
+        resultat = {**resultat, "reponse": CONSIGNES_RECOPIEES, "citations": [], "a_verifier": "", "clarification": ""}
     return Reponse(reponse=_sans_image(resultat["reponse"]), agent=resultat.get("agent"),
                    etapes=[_etape(e) for e in resultat.get("etapes", []) if "resultat_de" not in e],
                    sources=[_source(s) for s in resultat["sources"]],

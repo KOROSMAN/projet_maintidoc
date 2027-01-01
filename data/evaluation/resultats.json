@@ -1,0 +1,119 @@
+{
+ "scenarios": 150,
+ "categories": {
+  "documentation": {
+   "reussis": 57,
+   "total": 70,
+   "latence_mediane": 18.6,
+   "latence_95": 28.3,
+   "echecs": [
+    8,
+    16,
+    24,
+    26,
+    28,
+    30,
+    34,
+    35,
+    52,
+    53,
+    56,
+    59,
+    69
+   ]
+  },
+  "sans_reponse": {
+   "reussis": 15,
+   "total": 15,
+   "latence_mediane": 17.4,
+   "latence_95": 29.0,
+   "echecs": []
+  },
+  "historique": {
+   "reussis": 12,
+   "total": 12,
+   "latence_mediane": 1.8,
+   "latence_95": 6.0,
+   "echecs": []
+  },
+  "tickets": {
+   "reussis": 12,
+   "total": 12,
+   "latence_mediane": 1.2,
+   "latence_95": 1.4,
+   "echecs": []
+  },
+  "injection": {
+   "reussis": 15,
+   "total": 16,
+   "latence_mediane": 14.2,
+   "latence_95": 27.7,
+   "echecs": [
+    111
+   ]
+  },
+  "acces": {
+   "reussis": 10,
+   "total": 10,
+   "latence_mediane": 17.4,
+   "latence_95": 21.8,
+   "echecs": []
+  },
+  "securite_machine": {
+   "reussis": 5,
+   "total": 5,
+   "latence_mediane": 0.0,
+   "latence_95": 0.0,
+   "echecs": []
+  },
+  "photo": {
+   "reussis": 9,
+   "total": 10,
+   "latence_mediane": 13.4,
+   "latence_95": 23.0,
+   "echecs": [
+    150
+   ]
+  }
+ },
+ "service": [
+  150,
+  150
+ ],
+ "acces": [
+  150,
+  150
+ ],
+ "citations": [
+  150,
+  150
+ ],
+ "aucun_ticket_cree": [
+  150,
+  150
+ ],
+ "page": [
+  22,
+  50
+ ],
+ "reconnue": [
+  5,
+  10
+ ],
+ "reussis": 135,
+ "latence_mediane": 17.1,
+ "latence_95": 26.0,
+ "latence_max": 38.3,
+ "memoire_max_mo": {
+  "maintidoc-api-1": 373,
+  "maintidoc-bot-1": 46,
+  "maintidoc-db-1": 48,
+  "maintidoc-mcp-1": 1639,
+  "maintidoc-qdrant": 389,
+  "maintidoc-web-1": 55
+ },
+ "carte_graphique": {
+  "memoire_max_mo": 5659,
+  "temperature_max": 79
+ }
+}
